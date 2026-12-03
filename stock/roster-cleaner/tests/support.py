@@ -58,6 +58,12 @@ def read_csv(path):
     return list(csv.reader(io.StringIO(data[3:].decode("utf-8"), newline="")))
 
 
+def read_input(path):
+    """見本などの入力のファイルを読む（BOM・改行の種類に頼らない。保存のときに改行が LF に変わってもよい）。"""
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.reader(f))
+
+
 def run_cli(*args):
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
     p = subprocess.run([sys.executable, CLI] + list(args), capture_output=True, env=env)

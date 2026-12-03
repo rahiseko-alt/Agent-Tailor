@@ -38,7 +38,7 @@ IN_ENCODINGS = {
 
 
 def _half_kana_count(text):
-    return sum(1 for ch in text if "｡" <= ch <= "ﾟ")
+    return sum(1 for ch in text if "\uff61" <= ch <= "\uff9f")
 
 
 def decode_bytes(data, forced=None):

@@ -35,7 +35,7 @@ class CliTest(unittest.TestCase):
         cleaned = support.read_csv(self.tmp.join("名簿A_整理済み.csv"))
         log = support.read_csv(self.tmp.join("名簿A_変更記録.csv"))
         issues = support.read_csv(self.tmp.join("名簿A_要確認.csv"))
-        original = support.read_csv(self.a)
+        original = support.read_input(self.a)
         self.assertEqual(len(cleaned), len(original))
         self.assertEqual(cleaned[0], original[0])
         self.assertEqual(log[0], ["行番号", "列", "変更前", "変更後", "直した内容"])
@@ -59,6 +59,16 @@ class CliTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.tmp.join("名簿A_整理済み(2).csv")))
         log2 = support.read_csv(self.tmp.join("名簿A_変更記録(2).csv"))
         self.assertEqual({r[1] for r in log2[1:]}, {"電話番号"})
+
+    def test_crlf_and_lf_give_same_result(self):
+        # 改行の種類（CRLF・LF）で結果が変わらない。CRLF のファイルはこの場で作る
+        body = "氏名,電話\n山田 太郎,0312345678\n"
+        crlf = self.tmp.write("crlf.csv", body.replace("\n", "\r\n"), "utf-8-sig")
+        lf = self.tmp.write("lf.csv", body)
+        self.assertEqual(support.run_cli("clean", crlf)[0], 0)
+        self.assertEqual(support.run_cli("clean", lf)[0], 0)
+        self.assertEqual(support.read_csv(self.tmp.join("crlf_整理済み.csv")),
+                         support.read_csv(self.tmp.join("lf_整理済み.csv")))
 
     def test_clean_cp932_input_and_output(self):
         p = self.tmp.write("sjis.csv", "氏名,電話\r\nﾔﾏﾀﾞ ﾀﾛｳ,0312345678\r\n", "cp932")
@@ -86,7 +96,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         kept = support.read_csv(self.tmp.join("名簿A_整理済み_行を除いた版.csv"))
         removed = support.read_csv(self.tmp.join("名簿A_整理済み_除いた行.csv"))
-        self.assertEqual(len(kept), len(support.read_csv(cleaned)) - 2)
+        self.assertEqual(len(kept), len(support.read_csv(cleaned)) - 2)  # 書き出したファイルは BOM 付き
         self.assertEqual([r[0] for r in removed[1:]], ["3", "6"])
         self.assertEqual(digest(cleaned), before)
 
