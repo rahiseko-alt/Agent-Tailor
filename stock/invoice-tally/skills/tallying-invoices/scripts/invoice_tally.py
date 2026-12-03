@@ -5,17 +5,22 @@ Python 3.8 以上の標準ライブラリだけで動く。書類の読み取り
 1枚ごとに JSON の記録を書く）。ここでは数字の検算・重複の発見・集計・CSV 作成だけを確実に行う。
 
 使い方:
+  python3 invoice_tally.py start  請求書まとめ               今日の作業フォルダを新しく作る（あれば _2・_3…）
   python3 invoice_tally.py number T8700110005901         登録番号の形と検査用の数字を確かめる
   python3 invoice_tally.py check  <記録のフォルダか JSON>  検査だけ（ファイルは作らない）
   python3 invoice_tally.py run    <記録> -o <出力フォルダ>  検査 + 一覧 CSV + 月別・取引先別の集計 CSV
   python3 invoice_tally.py csv    <記録> -o <CSV のファイル> 一覧 CSV だけ
   python3 invoice_tally.py summary <記録> [-o <出力フォルダ>] 集計だけ
+  python3 invoice_tally.py drive-copy <ファイル> --name … --id … --url … --purpose …
+                                                          ドライブに作った・直したファイルの写しを残す
 
 終了コード: 0 = 問題なし / 1 = 確かめてほしい点あり（ファイルは作成済み）/ 2 = 入力や指定の誤り（何も作らない）
 """
 from __future__ import annotations
 
 import argparse
+import re
+import shutil
 import sys
 from datetime import date
 from pathlib import Path
@@ -33,6 +38,8 @@ LIST_FILE = "請求書一覧.csv"
 MONTH_FILE = "月別集計.csv"
 VENDOR_FILE = "取引先別集計.csv"
 KOHYO_TOP = "https://www.invoice-kohyo.nta.go.jp/"
+EXCEL_HELP = ("https://support.microsoft.com/en-us/office/"
+              "keeping-leading-zeros-and-large-numbers-1bf7b935-36e1-4985-842f-5dfa51f85fe7")
 
 
 class JapaneseArgumentParser(argparse.ArgumentParser):
@@ -65,14 +72,15 @@ def _parse_today(text: Optional[str]) -> date:
 
 
 def _load(args) -> Tuple[List[core.Record], List[core.Duplicate]]:
-    """記録を読んで検査し、重複の候補を探して各記録にも印を付ける。"""
+    """記録を読んで検査し、重複の候補と打ち消しの組を探して各記録にも印を付ける。"""
     records = core.load_records(args.records, today=_parse_today(getattr(args, "today", None)))
-    duplicates = core.find_duplicates(records)
-    core.mark_duplicates(duplicates)
-    return records, duplicates
+    related = core.find_duplicates(records)
+    core.mark_duplicates(related)
+    return records, related
 
 
 def _apply_exclude(records: List[core.Record], exclude: Sequence[str]) -> List[core.Record]:
+    """利用者が外すと決めた書類に印を付け、集計に使う記録を返す。"""
     if not exclude:
         return records
     names = {r.source_file for r in records}
@@ -81,9 +89,8 @@ def _apply_exclude(records: List[core.Record], exclude: Sequence[str]) -> List[c
         raise core.InputError("集計から外すファイル名が記録にありません: " + ", ".join(missing))
     excluded = set(exclude)
     for r in records:
-        if r.source_file in excluded:
-            r.issues.append(core.Issue(core.NOTE, "指定により集計から外しました"))
-    return [r for r in records if r.source_file not in excluded]
+        r.excluded = r.source_file in excluded
+    return [r for r in records if not r.excluded]
 
 
 def _ensure_writable(paths: Sequence[Path], overwrite: bool) -> None:
@@ -100,9 +107,11 @@ def _label(r: core.Record) -> str:
     return f"{r.source_file}（{r.display_name}）"
 
 
-def _problem_lines(records: Sequence[core.Record], duplicates: Sequence[core.Duplicate]) -> List[str]:
+def _problem_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> List[str]:
     lines: List[str] = []
-    for d in duplicates:
+    for d in related:
+        if not d.is_duplicate:
+            continue
         files = " と ".join(r.source_file for r in d.records)
         advice = ("二重に計上しないよう、どれを集計から外すか決めてください" if d.level == core.DUP_SURE
                   else "同じ書類を二度読み込んでいないか確かめてください")
@@ -112,6 +121,15 @@ def _problem_lines(records: Sequence[core.Record], duplicates: Sequence[core.Dup
             for issue in r.issues:
                 if issue.level == level and issue.kind != "duplicate":
                     lines.append(f"- [{level}] {_label(r)}: {issue.message}")
+    return lines
+
+
+def _memo_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> List[str]:
+    lines = [f"- [{d.level}] {' と '.join(r.source_file for r in d.records)}: {d.reason}。"
+             "返品・訂正なら、両方を集計に入れたままにします（差し引きされます）"
+             for d in related if not d.is_duplicate]
+    lines += [f"- {_label(r)}: {i.message}" for r in records for i in r.issues
+              if i.level == core.NOTE and i.kind != "duplicate"]
     return lines
 
 
@@ -130,30 +148,29 @@ def _table(rows: Sequence[core.TallyRow], first: str) -> List[str]:
     return out
 
 
-def format_report(records: Sequence[core.Record], duplicates: Sequence[core.Duplicate],
+def format_report(records: Sequence[core.Record], related: Sequence[core.Duplicate],
                   tallied: Optional[Sequence[core.Record]] = None) -> str:
     """利用者に見せる報告。問題を先に、集計を後に書く。"""
     counts = {core.RESULT_OK: 0, core.CHECK: 0, core.ERROR: 0}
     for r in records:
         counts[r.result] += 1
+    duplicates = [d for d in related if d.is_duplicate]
     lines = [f"# 請求書・領収書のまとめ: {len(records)}件"
              f"（OK {counts[core.RESULT_OK]}件・要確認 {counts[core.CHECK]}件・誤り {counts[core.ERROR]}件・"
              f"重複の候補 {len(duplicates)}組）", ""]
 
-    problems = _problem_lines(records, duplicates)
+    problems = _problem_lines(records, related)
     lines.append("## 先に確かめてほしいこと")
     lines.extend(problems or ["- ありません"])
     lines.append("")
 
-    notes = [f"- {_label(r)}: {i.message}" for r in records for i in r.issues if i.level == core.NOTE]
-    if notes:
-        lines.append("## メモ（計算で補った値など）")
-        lines.extend(notes)
+    memos = _memo_lines(records, related)
+    if memos:
+        lines.append("## メモ（打ち消しの組・計算で補った値など）")
+        lines.extend(memos)
         lines.append("")
 
     if tallied is not None:
-        kept = {id(r) for r in tallied}
-        excluded = [r.source_file for r in records if id(r) not in kept]
         lines.append("## 月別（発行日の月）")
         lines.extend(_table(core.tally(tallied, "month"), "月"))
         lines.append("")
@@ -162,10 +179,15 @@ def format_report(records: Sequence[core.Record], duplicates: Sequence[core.Dupl
         lines.append("")
         lines.append("## 全体")
         lines.extend(_table([core.grand_total(tallied)], "全体"))
+        wrong = [r.source_file for r in tallied if r.complete and r.result == core.ERROR]
+        if wrong:
+            lines.append(f"- 【誤り】があるまま合計に入れた書類（{len(wrong)}件）: " + ", ".join(wrong)
+                         + "。元の書類で確かめてください")
         pending = [r.source_file for r in tallied if not r.complete]
         if pending:
             lines.append(f"- 金額が読めない・決められないため合計に入れていない書類（{len(pending)}件）: "
                          + ", ".join(pending))
+        excluded = [r.source_file for r in records if r.excluded]
         if excluded:
             lines.append(f"- 指定により集計から外した書類（{len(excluded)}件）: " + ", ".join(excluded))
         lines.append("")
@@ -175,11 +197,34 @@ def format_report(records: Sequence[core.Record], duplicates: Sequence[core.Dupl
     return "\n".join(lines)
 
 
-def _has_problems(records: Sequence[core.Record], duplicates: Sequence[core.Duplicate]) -> bool:
-    return bool(duplicates) or any(r.result != core.RESULT_OK for r in records)
+def _excel_advice(records: Sequence[core.Record]) -> str:
+    risky = sum(1 for r in records if core.looks_numeric(r.invoice_number))
+    head = (f"数や日付に見える請求書番号が {risky}件 あります。" if risky else "")
+    return (f"Excel で開くときの注意: {head}ダブルクリックで開くと、0012 が 12 に、2026-11 が日付に、"
+            "長い数字が「1.23E+17」のように変わることがあります。「データ」タブの「テキストまたは CSV から」で開き、"
+            "「データの変換」で請求書番号の列のデータ型を「テキスト」にしてください"
+            f"（Microsoft の案内: {EXCEL_HELP}）")
+
+
+def _has_problems(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> bool:
+    return any(d.is_duplicate for d in related) or any(r.result != core.RESULT_OK for r in records)
 
 
 # ---------------------------------------------------------------- 各コマンド
+
+
+def cmd_start(args) -> int:
+    """今日の作業フォルダを新しく作る。同じ日のフォルダがあれば _2・_3… にし、前の記録には触れない。"""
+    parent = Path(args.parent)
+    day = _parse_today(args.today).isoformat()
+    for n in range(1, 1000):
+        folder = parent / (day if n == 1 else f"{day}_{n}")
+        if not folder.exists():
+            (folder / "records").mkdir(parents=True)
+            print(f"作業フォルダ: {folder}")
+            print(f"記録のフォルダ: {folder / 'records'}")
+            return EXIT_OK
+    raise core.InputError(f"{parent} に同じ日のフォルダが多すぎます")
 
 
 def cmd_number(args) -> int:
@@ -198,62 +243,119 @@ def cmd_number(args) -> int:
 
 
 def cmd_check(args) -> int:
-    records, duplicates = _load(args)
-    print(format_report(records, duplicates))
-    return EXIT_PROBLEMS if _has_problems(records, duplicates) else EXIT_OK
+    records, related = _load(args)
+    print(format_report(records, related))
+    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
 
 
-def _write_list(records: Sequence[core.Record], path: Path, bom: bool) -> None:
-    core.write_csv(path, core.CSV_COLUMNS, [core.record_row(r) for r in records], bom=bom)
+def _write_list(records: Sequence[core.Record], path: Path, for_sheets: bool) -> None:
+    core.write_csv(path, core.CSV_COLUMNS, [core.record_row(r, for_sheets=for_sheets) for r in records],
+                   bom=not for_sheets)
 
 
-def _write_summaries(records: Sequence[core.Record], out: Path, bom: bool) -> None:
+def _write_summaries(records: Sequence[core.Record], out: Path, for_sheets: bool) -> None:
     for by, name in (("month", MONTH_FILE), ("vendor", VENDOR_FILE)):
         rows = core.tally(records, by) + [core.grand_total(records)]
         header, body = core.summary_rows(rows, by)
         if by == "vendor":
             body[-1][1] = ""
-        core.write_csv(out / name, header, body, bom=bom)
+        core.write_csv(out / name, header, body, bom=not for_sheets)
+
+
+def _print_files(records: Sequence[core.Record], paths: Sequence[Path], for_sheets: bool) -> None:
+    print("")
+    print("作ったファイル:")
+    for path in paths:
+        print(f"- {path}")
+    if for_sheets:
+        print("Google スプレッドシート向け（BOM なし。数や日付に見える請求書番号の頭に ' を付けています）")
+    else:
+        print(_excel_advice(records))
 
 
 def cmd_csv(args) -> int:
-    records, duplicates = _load(args)
+    records, related = _load(args)
     path = Path(args.out)
     _ensure_writable([path], args.overwrite)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_list(records, path, bom=not args.no_bom)
+    _write_list(records, path, args.for_sheets)
     print(f"一覧を書きました: {path}（{len(records)}件）")
-    return EXIT_PROBLEMS if _has_problems(records, duplicates) else EXIT_OK
+    _print_files(records, [path], args.for_sheets)
+    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
 
 
 def cmd_summary(args) -> int:
-    records, duplicates = _load(args)
+    records, related = _load(args)
     tallied = _apply_exclude(records, args.exclude)
     if args.out:
         out = Path(args.out)
         _ensure_writable([out / MONTH_FILE, out / VENDOR_FILE], args.overwrite)
         out.mkdir(parents=True, exist_ok=True)
-        _write_summaries(tallied, out, bom=not args.no_bom)
-    print(format_report(records, duplicates, tallied))
-    return EXIT_PROBLEMS if _has_problems(records, duplicates) else EXIT_OK
+        _write_summaries(tallied, out, args.for_sheets)
+    print(format_report(records, related, tallied))
+    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
 
 
 def cmd_run(args) -> int:
-    records, duplicates = _load(args)
+    records, related = _load(args)
     tallied = _apply_exclude(records, args.exclude)
     out = Path(args.out)
     targets = [out / LIST_FILE, out / MONTH_FILE, out / VENDOR_FILE]
     _ensure_writable(targets, args.overwrite)
     out.mkdir(parents=True, exist_ok=True)
-    bom = not args.no_bom
-    _write_list(records, targets[0], bom)
-    _write_summaries(tallied, out, bom)
-    print(format_report(records, duplicates, tallied))
-    print("")
-    print("作ったファイル:")
-    for path in targets:
-        print(f"- {path}")
-    return EXIT_PROBLEMS if _has_problems(records, duplicates) else EXIT_OK
+    _write_list(records, targets[0], args.for_sheets)
+    _write_summaries(tallied, out, args.for_sheets)
+    print(format_report(records, related, tallied))
+    _print_files(records, targets, args.for_sheets)
+    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
+
+
+def _folder_name(name: str) -> str:
+    """ドライブ上のファイル名を、パソコンのフォルダ名に使える形にする。"""
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip().rstrip(".")
+    if not cleaned:
+        raise core.InputError("ドライブ上のファイル名が空です")
+    return cleaned
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "｜").replace("\n", " ")
+
+
+def cmd_drive_copy(args) -> int:
+    """ドライブに作った・直したファイルと同じ中身を、作業フォルダの docs/drive/<ドライブ上のファイル名>/ に残す。"""
+    source = Path(args.file)
+    if not source.is_file():
+        raise core.InputError(f"写すファイルが見つかりません: {source}")
+    folder = Path(args.base) / "docs" / "drive" / _folder_name(args.name)
+    readme = folder / "README.md"
+    if readme.exists():
+        match = re.search(r"^\| 識別番号（ID） \| (.*?) \|$", readme.read_text(encoding="utf-8"), re.M)
+        if match and match.group(1) != _cell(args.id):
+            raise core.InputError(f"{folder} には、同じ名前の別のファイル（ID {match.group(1)}）の写しがあります。"
+                                  "ドライブ上のファイル名を変えるか、別の作業フォルダにしてください")
+    folder.mkdir(parents=True, exist_ok=True)
+    copy = folder / (_folder_name(args.name) + source.suffix)
+    shutil.copyfile(source, copy)
+    synced = _parse_today(args.today).isoformat()
+    readme.write_text("\n".join([
+        f"# ドライブの写し: {_cell(args.name)}",
+        "",
+        "| 項目 | 中身 |",
+        "| --- | --- |",
+        f"| ドライブ上のファイル名 | {_cell(args.name)} |",
+        f"| 識別番号（ID） | {_cell(args.id)} |",
+        f"| URL | {_cell(args.url)} |",
+        f"| 目的 | {_cell(args.purpose)} |",
+        f"| 最後にそろえた日 | {synced} |",
+        f"| 写しのファイル | {copy.name} |",
+        "",
+        "ドライブの同じファイルを作ったり直したりしたときは、同じ回のうちにこの写しも更新する。",
+        "",
+    ]), encoding="utf-8")
+    print(f"写しを残しました: {copy}")
+    print(f"説明: {readme}")
+    return EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -265,17 +367,26 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="命令", parser_class=JapaneseArgumentParser)
     sub.required = True
 
+    def add_today(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--today", metavar="YYYY-MM-DD", help="今日の日付として使う日（既定は今日）")
+
+    p = sub.add_parser("start", help="今日の作業フォルダ（<親>/YYYY-MM-DD/records）を新しく作る")
+    p.add_argument("parent", metavar="親フォルダ", help="例: 請求書まとめ")
+    add_today(p)
+    p.set_defaults(func=cmd_start)
+
     p = sub.add_parser("number", help="登録番号（T と 13桁）の形と検査用の数字を確かめる")
     p.add_argument("numbers", nargs="+", metavar="登録番号")
     p.set_defaults(func=cmd_number)
 
     def add_records(p: argparse.ArgumentParser) -> None:
         p.add_argument("records", metavar="記録", help="1件1ファイルの JSON が入ったフォルダ、または JSON のファイル")
-        p.add_argument("--today", metavar="YYYY-MM-DD", help="「未来の日付」を見分ける基準日（既定は今日）")
+        add_today(p)
 
     def add_output_options(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--no-bom", action="store_true",
-                       help="BOM を付けない（Google ドライブに上げて表にするとき）。既定は Excel 向けに BOM 付き")
+        p.add_argument("--for-sheets", "--no-bom", dest="for_sheets", action="store_true",
+                       help="Google スプレッドシート向けに作る（BOM なし。数や日付に見える請求書番号の頭に ' を付ける）。"
+                            "既定は Excel 向け（BOM 付き）")
         p.add_argument("--overwrite", action="store_true", help="同じ名前のファイルがあっても上書きする")
 
     def add_exclude(p: argparse.ArgumentParser) -> None:
@@ -305,6 +416,16 @@ def build_parser() -> argparse.ArgumentParser:
     add_output_options(p)
     add_exclude(p)
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("drive-copy", help="ドライブに作った・直したファイルの写しを docs/drive/<名前>/ に残す")
+    p.add_argument("file", metavar="ファイル", help="ドライブに上げたものと同じ中身のファイル（CSV や Markdown）")
+    p.add_argument("--name", required=True, metavar="名前", help="ドライブ上のファイル名")
+    p.add_argument("--id", required=True, metavar="ID", help="ドライブ上のファイルの識別番号")
+    p.add_argument("--url", required=True, metavar="URL", help="ドライブ上のファイルの URL")
+    p.add_argument("--purpose", required=True, metavar="目的", help="何のためのファイルか（1行）")
+    p.add_argument("--base", default=".", metavar="作業フォルダ", help="docs/drive/ を作る場所（既定は今いるフォルダ）")
+    add_today(p)
+    p.set_defaults(func=cmd_drive_copy)
     return parser
 
 
