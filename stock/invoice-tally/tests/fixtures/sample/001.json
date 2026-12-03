@@ -1,0 +1,13 @@
+{
+  "source_file": "2026-10/サンプル文具_請求書.pdf",
+  "doc_type": "請求書",
+  "vendor_name": "株式会社サンプル文具",
+  "registration_number": "T7900000000101",
+  "issue_date": "2026-10-15",
+  "invoice_number": "INV-2026-0101",
+  "due_date": "2026-11-30",
+  "price_basis": "税抜",
+  "rate10_amount": "50,000",
+  "rate10_tax": "5,000",
+  "total": "55,000"
+}
