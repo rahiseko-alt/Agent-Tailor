@@ -58,7 +58,10 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 - `docs/setup-windows.md`: Windows での初回準備の手引き
 - `.claude/rules/handover.md`: 引き継ぎメモの書き方（メモを触るときだけ読み込まれる）
 - `docs/agents/handover.md`: 会話をまたぐ引き継ぎメモ。区切りごとに自動で追記されます
-- `AGENTS.md`: 目的・利用者の決まり・進め方・説明の書き方（毎回読み込まれる）
+- `AGENTS.md`: 目的・決まり・進め方・道具（毎回読み込まれる）
+- `.claude/output-styles/plain-report.md`: 報告の型（結論・理由・次）
+- `.claude/agents/`: 専用の作業者（調査役 researcher・確認役 agent-checker）
+- `.claude/workflows/research-best-practice.js`: 複数の情報源を並行して読み比べる流れ
 - `docs/agents/issue-tracker.md`: 作業指示書の置き場所は GitHub Issues
 - `docs/agents/domain.md`: 用語集は `CONTEXT.md`、判断の記録は `docs/adr/`
 

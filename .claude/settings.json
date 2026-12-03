@@ -1,4 +1,20 @@
 {
+  "outputStyle": "plain-report",
+  "permissions": {
+    "allow": [
+      "Workflow(research-best-practice)"
+    ],
+    "ask": [
+      "CronCreate",
+      "ScheduleWakeup",
+      "mcp__claude-code-remote__send_later",
+      "mcp__claude-code-remote__create_trigger"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
@@ -6,6 +22,27 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/session-start.sh\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/after-edit.sh\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/before-stop.sh\""
           }
         ]
       }
