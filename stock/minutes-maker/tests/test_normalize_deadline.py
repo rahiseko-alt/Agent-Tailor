@@ -70,12 +70,33 @@ class DeadlineTableTest(unittest.TestCase):
         ("年度末", "2027-03-31", "estimated"),
         ("3営業日以内", "2026-12-08", "estimated"),
         ("来年1月", "2027-01-31", "estimated"),
+        # 年の言葉・年の数字（レビュー1: 年を読み落とさない）
+        ("来年12月5日", "2027-12-05", "ok"),
+        ("来年の12/10", "2027-12-10", "ok"),
+        ("翌年3月1日", "2027-03-01", "ok"),
+        ("再来年1月10日", "2028-01-10", "ok"),
+        ("今年12月20日", "2026-12-20", "ok"),
+        ("2027年12月末", "2027-12-31", "ok"),
+        ("2028年3月末", "2028-03-31", "ok"),
+        ("2027年1月中", "2027-01-31", "ok"),
+        ("2027年中", "2027-12-31", "ok"),
+        ("来年3月末", "2027-03-31", "ok"),
+        ("2027年度末", "2028-03-31", "estimated"),
+        ("2026年度内", "2027-03-31", "estimated"),
+        # 繰り返しの予定は「確定」にしない（レビュー1）
+        ("毎週金曜", "2026-12-04", "estimated"),
+        ("隔週月曜", "2026-12-07", "estimated"),
+        ("毎月10日", None, "no_date"),
+        ("毎日", None, "no_date"),
+        ("毎週", None, "no_date"),
         # 確かめが要るもの
         ("12月5日(金)", "2026-12-05", "mismatch"),  # 5日は土曜
         ("11/30", "2026-11-30", "past"),
         ("2026/11/20", "2026-11-20", "past"),
         ("昨日", "2026-12-02", "past"),
         ("今週月曜", "2026-11-30", "past"),
+        ("先週金曜", "2026-11-27", "past"),
+        ("一昨日", "2026-12-01", "past"),
     ]
 
     def test_table(self):
@@ -150,6 +171,23 @@ class OptionsTest(unittest.TestCase):
         r = normalize("来週金曜", BASE)
         self.assertEqual(r["display"], "2026-12-11（金）")
         self.assertEqual(r["label"], "確定")
+
+    def test_recurring_note(self):
+        self.assertIn("繰り返しの予定", normalize("毎週金曜", BASE)["note"])
+        self.assertIn("繰り返しの予定", normalize("毎月10日", BASE)["note"])
+
+    def test_past_option_for_meeting_date(self):
+        # 会議の日を補うとき（--past）は、今日より前のいちばん近い日にする（レビュー5）
+        today = dt.date(2026, 12, 3)
+        r = normalize("昨日", today, past=True)
+        self.assertEqual((r["date"], r["status"]), ("2026-12-02", "ok"))  # 会議の日なので「過去の日付」にしない
+        r = normalize("12月1日", today, past=True)
+        self.assertEqual((r["date"], r["status"]), ("2026-12-01", "ok"))
+        self.assertIn("年は基準の日から補いました", r["note"])
+        self.assertEqual(normalize("先週金曜の会議", today, past=True)["date"], "2026-11-27")
+        r = normalize("12月20日", today, past=True)
+        self.assertEqual(r["date"], "2025-12-20")
+        self.assertIn("前の年", r["note"])
 
     def test_leap_year_rolls_forward(self):
         r = normalize("2/29", dt.date(2027, 12, 1))

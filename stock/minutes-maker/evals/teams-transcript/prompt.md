@@ -3,7 +3,7 @@ max_turns: 15
 allowed_tools: [Read, Write, Glob, Grep, Skill, Bash]
 ---
 
-12月3日の営業定例の文字起こしです（Teams から書き出したもの）。議事録を作ってください。
+2026年12月3日（木）の営業定例の文字起こしです（Teams から書き出したもの）。議事録を作ってください。
 
 ```
 WEBVTT

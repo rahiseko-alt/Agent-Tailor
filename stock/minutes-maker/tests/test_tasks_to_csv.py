@@ -133,6 +133,17 @@ class CsvFormatTest(unittest.TestCase):
             self.assertIn("エラー:", proc.stderr.decode("utf-8"))
             self.assertFalse((self.dir / f"{name}.csv").exists())
 
+    def test_tasks_null_is_empty(self):
+        # レビュー12b: "tasks": null は宿題なし（止まらずに見出しだけの CSV）
+        for data in ({"date": "2026-12-03", "tasks": None}, {"date": "2026-12-03", "宿題": None}):
+            path = self.dir / "null.json"
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            out = self.dir / "null.csv"
+            proc = run_cli(path, "-o", out, "--overwrite")
+            self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8"))
+            self.assertEqual(len(read_csv(out)[1]), 1)
+        self.assertEqual(tc.extract_tasks({"tasks": None}), [])
+
     def test_stdin_to_stdout(self):
         proc = run_cli("-", "-o", "-", "--base-date", "2026-12-03",
                        stdin=json.dumps([{"task": "a", "owner": "b", "due": "明日"}]).encode("utf-8"))

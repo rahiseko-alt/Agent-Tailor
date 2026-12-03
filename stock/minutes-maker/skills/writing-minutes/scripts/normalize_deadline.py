@@ -139,7 +139,7 @@ def _week_monday(base: dt.date, offset_weeks: int) -> dt.date:
     return base - dt.timedelta(days=base.weekday()) + dt.timedelta(weeks=offset_weeks)
 
 
-_WEEK_OFFSET = {"今週": 0, "来週": 1, "翌週": 1, "次週": 1, "再来週": 2}
+_WEEK_OFFSET = {"先週": -1, "今週": 0, "来週": 1, "翌週": 1, "次週": 1, "再来週": 2}
 _MONTH_OFFSET = {"今月": 0, "来月": 1, "翌月": 1, "再来月": 2}
 _PART_DAY = {"上旬": 10, "初旬": 10, "初め": 10, "はじめ": 10, "頭": 10, "中旬": 20}
 
@@ -425,9 +425,10 @@ RULES = [
     (re.compile(r"明後日|あさって"), _r_day_word(2)),
     (re.compile(r"明日|あした|あす|翌日"), _r_day_word(1)),
     (re.compile(r"今日|本日|きょう|即日|当日"), _r_day_word(0)),
+    (re.compile(r"(?<!\d)(?:一|1)昨日|おととい"), _r_day_word(-2)),  # 漢数字は先に数字に直っている
     (re.compile(r"昨日|きのう"), _r_day_word(-1)),
-    (re.compile(r"(再来週|今週|来週|翌週|次週)の?([月火水木金土日])(?:曜)?"), _r_week_weekday),
-    (re.compile(r"(再来週|今週|来週|翌週|次週)の?(中|内|いっぱい|末|頭|初め|はじめ|早々|前半|後半)?"), _r_week_part),
+    (re.compile(r"(再来週|先週|今週|来週|翌週|次週)の?([月火水木金土日])(?:曜)?"), _r_week_weekday),
+    (re.compile(r"(再来週|先週|今週|来週|翌週|次週)の?(中|内|いっぱい|末|頭|初め|はじめ|早々|前半|後半)?"), _r_week_part),
     (re.compile(r"週明け"), _r_week_start),
     (re.compile(r"\(([月火水木金土日])\)|([月火水木金土日])曜"), _r_weekday),
     (re.compile(r"(再来月|今月|来月|翌月)の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?"), _r_rel_month_part),
@@ -520,6 +521,9 @@ def _normalize(text, base, next_meeting) -> dict:
             if result["status"] == "ok":
                 result["status"] = "estimated"
             result["note"] = f"繰り返しの予定（{recurring.group(0)}）なので、次の1回を日付にしました" + (f"（{result['note']}）" if result["note"] else "")
+        elif _OPTIONS["past"]:
+            # 会議の日を今日から求めるとき: 前の日になるのが当たり前なので「過去の日付」にはしない
+            result["note"] = result["note"] or "基準の日から求めました"
         elif base is not None and day < base and status in ("ok", "estimated"):
             result["status"] = "past"
             result["note"] = "会議の日より前の日付です" + (f"（{result['note']}）" if result["note"] else "")

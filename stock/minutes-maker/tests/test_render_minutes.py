@@ -1,5 +1,7 @@
 """render_minutes.py の確認（文字起こしの読み取りから議事録と宿題一覧までを通して確かめる）。"""
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -55,6 +57,22 @@ class EndToEndTest(unittest.TestCase):
 
     def test_next_meeting(self):
         self.assertIn("- 日時: 2026-12-10（木） 10:00", self.md)
+
+    def test_owner_mismatch_in_csv_column(self):
+        # 指摘5（レビュー9）: 担当が文字起こしに見当たらない宿題は、CSV のその行の「要確認」の列にも入る
+        rows = self.csv.decode("utf-8-sig").strip().split("\r\n")
+        takahashi = [r for r in rows if ",高橋," in r]
+        self.assertEqual(len(takahashi), 1)
+        self.assertIn(",要確認,", takahashi[0])
+        self.assertIn("担当「高橋」が文字起こしに見当たりません", takahashi[0])
+        self.assertIn("| 4 | =チラシ案を作る | 【要確認】高橋 |", self.md)
+
+    def test_file_permissions_normal(self):
+        # レビュー12e: 書き出したファイルは、ふつうのファイルと同じ権限（umask 022 なら 0644）
+        umask = os.umask(0)
+        os.umask(umask)
+        for path in self.dir.glob("2026-12-03_営業定例_*"):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o666 & ~umask, path.name)
 
     def test_csv_matches_markdown(self):
         self.assertTrue(self.csv.startswith(b"\xef\xbb\xbf"))
@@ -118,6 +136,58 @@ class UnknownsTest(unittest.TestCase):
         _, md = self.render({"title": "定例", "date": "2026-12-03", "participants": ["山田"],
                              "unclear": ["00:12:10 の発言者が聞き取れません"]})
         self.assertIn("- 00:12:10 の発言者が聞き取れません", md)
+
+    def test_japanese_keys(self):
+        # レビュー6: references/minutes-json.md の日本語の項目名でも読む（要確認も）
+        _, md = self.render({
+            "会議名": "企画会議", "日付": "2026-12-03", "参加者": ["山田", "佐藤"],
+            "議題": [{"議題": "新商品", "要点": ["価格を話した"], "決定事項": ["税込3,980円"], "保留事項": ["発売日"]}],
+            "宿題": [{"task": "見積書", "owner": "山田", "due": "来週金曜"}],
+            "次回予定": {"date": "2026-12-10", "time": "10:00"},
+            "要確認": ["社外の参加者の会社名"],
+        })
+        self.assertIn("| 会議名 | 企画会議 |", md)
+        self.assertIn("| 参加者 | 山田、佐藤 |", md)
+        self.assertIn("### 1. 新商品", md)
+        self.assertIn("- 価格を話した", md)
+        self.assertIn("1. 税込3,980円（議題: 新商品）", md)
+        self.assertIn("- 発売日（議題: 新商品）", md)
+        self.assertIn("2026-12-11（金）（元: 来週金曜）", md)
+        self.assertIn("- 日時: 2026-12-10（木） 10:00", md)
+        self.assertIn("- 社外の参加者の会社名", md)
+
+    def test_japanese_unclear_kept_with_transcript_findings(self):
+        transcript = self.dir / "t.jsonl"
+        transcript.write_text(json.dumps({"time": "00:00:01", "speaker": "田中", "text": "はい"}, ensure_ascii=False) + "\n",
+                              encoding="utf-8")
+        _, md = self.render({"会議名": "定例", "日付": "2026-12-03", "参加者": ["山田"], "要確認": ["金額の桁"]},
+                            "--transcript", transcript)
+        self.assertIn("- 金額の桁", md)
+        self.assertIn("- 文字起こしの話者「田中」が参加者にいません", md)
+
+    def test_tasks_null(self):
+        # レビュー12b: "tasks": null は宿題なしとして扱う
+        _, md = self.render({"title": "定例", "date": "2026-12-03", "participants": ["山田"], "tasks": None})
+        self.assertIn("## 宿題（担当・期限）", md)
+        csv_text = next(self.dir.glob("*_宿題一覧.csv")).read_text(encoding="utf-8-sig")
+        self.assertEqual(csv_text.strip().split("\r\n"), ["No,宿題,担当,期限,曜日,期限（元の言い方）,要確認,確認すること,議題,出典,備考"])
+
+    def test_participants_by_group(self):
+        # レビュー12c: 参加者を社内・社外に分けて渡されたとき
+        _, md = self.render({"title": "定例", "date": "2026-12-03",
+                             "participants": {"社内": ["山田", "佐藤"], "社外": ["鈴木（A社）"]}})
+        self.assertIn("| 参加者 | 社内: 山田、佐藤 / 社外: 鈴木（A社） |", md)
+
+    def test_newlines_do_not_make_headings(self):
+        # レビュー12d: 本文の改行で Markdown の見出しや区切りが増えない
+        _, md = self.render({"title": "定例\n# 乗っ取り", "date": "2026-12-03", "participants": ["山田"],
+                             "agenda": [{"title": "価格\n## 偽の見出し", "points": ["一行目\n## 二行目"]}],
+                             "decisions": ["決定A\n## 偽の節\n---"], "pending": ["保留\n# 偽"],
+                             "next_meeting": {"date": "2026-12-10", "note": "メモ\n## 偽"}})
+        headings = [line for line in md.split("\n") if line.startswith("#")]
+        self.assertEqual(headings, ["# 定例 / # 乗っ取り 議事録", "## 議題ごとの要点", "### 1. 価格 / ## 偽の見出し",
+                                    "## 決定事項", "## 宿題（担当・期限）", "## 保留事項", "## 次回予定", "## 要確認"])
+        self.assertIn("1. 決定A / ## 偽の節 / ---", md)
 
     def test_not_an_object(self):
         path = self.dir / "list.json"

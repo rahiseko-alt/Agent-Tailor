@@ -1,5 +1,5 @@
 ---
 type: regex
-pattern: '要確認'
-flags: i
+target: files
+pattern: 'No,宿題,担当,期限'
 ---
