@@ -247,7 +247,7 @@ def _plain_amount(text: str, value) -> Decimal:
     match = re.fullmatch(r"(\d+)(?:\.(\d+))?", text)
     if not match:
         others = "".join(sorted({c for c in text if c not in _DIGITS + ",."}))
-        detail = f"。数字・カンマ・小数点以外の文字「{others}」があります" if others else ""
+        detail = f"。数字と「,」「.」のほかに「{others}」があります" if others else ""
         raise ValueParseError(f"金額として読めません（{value}）{detail}")
     whole, fraction = match.groups()
     if fraction is not None and fraction not in ("0", "00"):

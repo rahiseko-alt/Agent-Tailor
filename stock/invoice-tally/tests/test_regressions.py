@@ -112,9 +112,12 @@ class InvoiceNumberComparison(unittest.TestCase):
         self.assertEqual(cell(record(invoice_number="No.0012"), "請求書番号"), "No.0012")
 
     def test_duplicate_found_across_notations(self):
+        # 2回目のレビューの項目5: 書き方だけが違うときは見つけるが、【重複の疑い】にして両方の書き方を見せる
         a = record(source_file="a.pdf", invoice_number="INV-0012")
         b = record(source_file="b.pdf", invoice_number="INV0012")
-        self.assertEqual([d.level for d in core.find_duplicates([a, b])], [core.DUP_SURE])
+        found = core.find_duplicates([a, b])
+        self.assertEqual([d.level for d in found], [core.DUP_MAYBE])
+        self.assertIn("INV-0012 と INV0012", found[0].reason)
 
 
 class SheetsSafeText(CommandTestBase):
@@ -200,7 +203,7 @@ class MissingTaxInference(unittest.TestCase):
     def test_without_total_uses_round_down_and_says_so(self):
         rec = record(rate10_amount="12,345", rate10_tax=None, total=None)
         self.assertEqual(rec.nums["tax10"], Decimal(1234))
-        self.assertIn("合計と照らせないため", " ".join(messages(rec, core.NOTE)))
+        self.assertIn("合計と照らし合わせられないため", " ".join(messages(rec, core.NOTE)))
 
 
 class MinusSigns(unittest.TestCase):

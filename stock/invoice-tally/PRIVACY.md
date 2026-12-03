@@ -3,7 +3,14 @@
 「請求書・領収書まとめ」（invoice-tally）は、それ自体では情報を集めず、保存せず、どこにも送りません。
 
 - **読むもの**: 利用者が指定したファイルとフォルダの中の書類（請求書・領収書・レシート）だけです。Google ドライブを勝手に検索しません。
-- **作るもの**: 利用者の作業フォルダの中の記録（JSON）と表（CSV）、それに利用者が了承したときだけ、指定された Google ドライブのフォルダに作る表です。
+  フォルダの中に下のフォルダがあるときは、読む前に聞きます。
+- **作るもの**: 利用者の手元のフォルダ（Claude Code では今いるフォルダ、claude.ai と Cowork では出力のフォルダ）に、次のものを作ります。
+  - `請求書まとめ/<日付>/` の中の記録（JSON）と表（CSV）
+  - `請求書まとめ/改善の記録.md`（毎回の件数と検査の結果、利用者に直された読み取り（ファイル名・項目・直す前と後の値）、次に気をつけること）
+  - `docs/drive/<ドライブ上のファイル名>/`（ドライブに作った・直したファイルと同じ中身の写しと、そのファイル名・ID・URL・目的・最後にそろえた日を書いた README.md）
+
+  ドライブには、利用者が了承したときだけ、指定されたフォルダに表（と、望まれたときは改善の記録）を作ります。
+  手元の写し（`docs/drive/`）にはドライブの表と同じ中身（取引先名・金額など）が入るので、手元のフォルダを人と共有するときは気をつけてください。
   ファイルの削除・移動・共有・上書きはしません。
 - **Google ドライブ**: Google の公式の接続（`https://drivemcp.googleapis.com/mcp/v1`）を通して、利用者自身のアカウントで読み書きします。
   接続は、Claude の接続設定から利用者がサインインしたときだけ使われます。この接続には Google のプライバシーポリシーが適用されます:
@@ -15,5 +22,6 @@
   利用者がリンクを開いたときは、国税庁の個人情報保護方針が適用されます: https://www.invoice-kohyo.nta.go.jp/privacy-policy.html
 
 In short: this plugin collects, stores, and sends no data by itself. It reads only the files and folders you name,
-writes tables only in your working folder or, after you agree, in the Google Drive folder you name, and never deletes,
+writes records, tables, an improvement log (`改善の記録.md`) and local copies of anything it puts on Drive (`docs/drive/`)
+only in your working folder, creates files in the Google Drive folder you name only after you agree, and never deletes,
 moves, shares, or overwrites files.

@@ -5,13 +5,13 @@ Python 3.8 以上の標準ライブラリだけで動く。書類の読み取り
 1枚ごとに JSON の記録を書く）。ここでは数字の検算・重複の発見・集計・CSV 作成だけを確実に行う。
 
 使い方:
-  python3 invoice_tally.py start  請求書まとめ               今日の作業フォルダを新しく作る（あれば _2・_3…）
+  python3 invoice_tally.py start  請求書まとめ               今回のフォルダ（日付）を新しく作る（あれば _2・_3…）
   python3 invoice_tally.py number T8700110005901         登録番号の形と検査用の数字を確かめる
   python3 invoice_tally.py check  <記録のフォルダか JSON>  検査だけ（ファイルは作らない）
   python3 invoice_tally.py run    <記録> -o <出力フォルダ>  検査 + 一覧 CSV + 月別・取引先別の集計 CSV
   python3 invoice_tally.py csv    <記録> -o <CSV のファイル> 一覧 CSV だけ
   python3 invoice_tally.py summary <記録> [-o <出力フォルダ>] 集計だけ
-  python3 invoice_tally.py drive-copy <ファイル> --name … --id … --url … --purpose …
+  python3 invoice_tally.py drive-copy <ファイル> --name … --id … --url … --purpose … --base <作業の親フォルダ>
                                                           ドライブに作った・直したファイルの写しを残す
 
 終了コード: 0 = 問題なし / 1 = 確かめてほしい点あり（ファイルは作成済み）/ 2 = 入力や指定の誤り（何も作らない）
@@ -238,14 +238,14 @@ def _has_problems(loaded: Loaded) -> bool:
 
 
 def cmd_start(args) -> int:
-    """今日の作業フォルダを新しく作る。同じ日のフォルダがあれば _2・_3… にし、前の記録には触れない。"""
+    """今回のフォルダ（<親>/YYYY-MM-DD）を新しく作る。同じ日のフォルダがあれば _2・_3… にし、前の記録には触れない。"""
     parent = Path(args.parent)
     day = _parse_today(args.today).isoformat()
     for n in range(1, 1000):
         folder = parent / (day if n == 1 else f"{day}_{n}")
         if not folder.exists():
             (folder / "records").mkdir(parents=True)
-            print(f"作業フォルダ: {folder}")
+            print(f"今回のフォルダ: {folder}")
             print(f"記録のフォルダ: {folder / 'records'}")
             return EXIT_OK
     raise core.InputError(f"{parent} に同じ日のフォルダが多すぎます")
@@ -345,7 +345,7 @@ def _cell(text: str) -> str:
 
 
 def cmd_drive_copy(args) -> int:
-    """ドライブに作った・直したファイルと同じ中身を、作業フォルダの docs/drive/<ドライブ上のファイル名>/ に残す。"""
+    """ドライブに作った・直したファイルと同じ中身を、作業の親フォルダの docs/drive/<ドライブ上のファイル名>/ に残す。"""
     source = Path(args.file)
     if not source.is_file():
         raise core.InputError(f"写すファイルが見つかりません: {source}")
@@ -355,7 +355,7 @@ def cmd_drive_copy(args) -> int:
         match = re.search(r"^\| 識別番号（ID） \| (.*?) \|$", readme.read_text(encoding="utf-8"), re.M)
         if match and match.group(1) != _cell(args.id):
             raise core.InputError(f"{folder} には、同じ名前の別のファイル（ID {match.group(1)}）の写しがあります。"
-                                  "ドライブ上のファイル名を変えるか、別の作業フォルダにしてください")
+                                  "ドライブ上のファイル名を変えて写してください")
     folder.mkdir(parents=True, exist_ok=True)
     copy = folder / (_folder_name(args.name) + source.suffix)
     shutil.copyfile(source, copy)
@@ -392,7 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
     def add_today(p: argparse.ArgumentParser) -> None:
         p.add_argument("--today", metavar="YYYY-MM-DD", help="今日の日付として使う日（既定は今日）")
 
-    p = sub.add_parser("start", help="今日の作業フォルダ（<親>/YYYY-MM-DD/records）を新しく作る")
+    p = sub.add_parser("start", help="今回のフォルダ（<親>/YYYY-MM-DD/records）を新しく作る")
     p.add_argument("parent", metavar="親フォルダ", help="例: 請求書まとめ")
     add_today(p)
     p.set_defaults(func=cmd_start)
