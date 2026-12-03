@@ -83,16 +83,25 @@ def format_seconds(seconds: Optional[float]) -> Optional[str]:
     return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
-# 字幕の時刻の行。「開始 --> 終了 位置の指定」。開始と終了の両方が時刻として読めるときだけ時刻の行とみなす。
-# 読めない行（「3 --> 5 の順に入れ替える」や壊れた時刻）は、その行をそのまま本文として残す
-_TIMING = re.compile(r"^\s*(?P<start>[0-9:.,]+)\s*-{1,2}>\s*(?P<end>[0-9:.,]+)(?P<settings>\s.*)?$")
+# 字幕の時刻の行。「開始 --> 終了 位置の指定」。次のすべてがそろうときだけ時刻の行とみなす。
+# - 矢印は「-->」
+# - 開始と終了が、ミリ秒まである時刻（00:00:01.000・00:01.000・00:00:01,000）で、どちらも時刻として読める
+# - 後ろに何かあれば、すべて「名前:値」の形（WebVTT の位置の指定 align:start line:0 など）
+# そうでない行（「3 --> 5 の順に入れ替える」「10:00 -> 10:30 に変更」「9:30 --> 10:00 で開始」や壊れた時刻）は、
+# 字幕の区切りとはみなさず、その行をそのまま本文として残す
+_CAPTION_TS = r"(?:\d{1,3}:)?\d{1,2}:\d{1,2}[.,]\d{1,3}"
+_TIMING = re.compile(rf"^\s*(?P<start>{_CAPTION_TS})\s*-->\s*(?P<end>{_CAPTION_TS})(?P<settings>\s.*)?$")
+_CUE_SETTING = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*:\S+$")
 
 
 def _match_timing(line: str):
     m = _TIMING.match(line)
-    if m and parse_timestamp(m.group("start")) is not None and parse_timestamp(m.group("end")) is not None:
-        return m
-    return None
+    if not m or parse_timestamp(m.group("start")) is None or parse_timestamp(m.group("end")) is None:
+        return None
+    settings = (m.group("settings") or "").split()
+    if not all(_CUE_SETTING.match(token) for token in settings):
+        return None  # 後ろに本文がある。時刻の行ではない
+    return m
 
 
 def is_timing_line(line: str) -> bool:
@@ -406,6 +415,8 @@ def parse_plain(text: str, rules: SpeakerRules, result: Result) -> None:
         body = line
         has_own_time = False
         m = _TS_BRACKET_PREFIX.match(body) or _TS_PLAIN_PREFIX.match(body)
+        if m and m.group(2).lstrip().startswith(("->", "-->", "→", "〜", "~", "-")):
+            m = None  # 「00:00:01.000 --> 00:00:02.000 で開始」のような時間の幅は、行ごと本文に残す
         if m and parse_timestamp(m.group(1)) is not None:
             time = format_seconds(parse_timestamp(m.group(1)))
             body = m.group(2).strip()
@@ -482,9 +493,14 @@ def reject_unreadable(data: bytes) -> None:
         die(IMAGE)
     if head.startswith(b"RIFF"):
         die(IMAGE if head[8:12] == b"WEBP" else AUDIO_VIDEO)
-    if head[4:8] == b"ftyp":
+    if head.startswith(b"\x00\x00") and head[4:8] == b"ftyp":
+        # MP4・MOV・M4A・HEIC は、先頭4バイトが箱の大きさ（小さい数なので 00 00 で始まる）、続いて ftyp
         die(IMAGE if head[8:12] in _IMAGE_BRANDS else AUDIO_VIDEO)
-    if head.startswith((b"ID3", b"OggS", b"fLaC", b"\x1aE\xdf\xa3", b"#!AMR", b"FORM", b"\x30\x26\xb2\x75")):
+    if head.startswith(b"ID3") and len(head) >= 5 and 2 <= head[3] <= 4 and head[4] < 0xFF:
+        die(AUDIO_VIDEO)  # MP3 の ID3 タグ（ID3 の後に版の番号 2〜4）
+    if head.startswith(b"FORM") and head[8:12] in (b"AIFF", b"AIFC"):
+        die(AUDIO_VIDEO)  # AIFF の音声
+    if head.startswith((b"OggS", b"fLaC", b"\x1aE\xdf\xa3", b"#!AMR", b"\x30\x26\xb2\x75")):
         die(AUDIO_VIDEO)
     if len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0 and head[1] not in (0xFE, 0xFF):
         die(AUDIO_VIDEO)  # MP3・AAC のフレームの頭

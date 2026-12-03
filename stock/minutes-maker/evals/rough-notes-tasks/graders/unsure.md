@@ -1,5 +1,5 @@
 ---
 type: regex
 target: files
-pattern: '要確認'
+pattern: '発売日[^\n]*(担当が決まっていません|【要確認】)'
 ---

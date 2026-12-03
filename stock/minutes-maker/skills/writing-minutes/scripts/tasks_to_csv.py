@@ -10,6 +10,7 @@
 
 使い方:
   python3 tasks_to_csv.py 宿題.json -o 宿題一覧.csv --base-date 2026-12-03
+  python3 tasks_to_csv.py 宿題.json -o 宿題一覧.csv --transcript 読み取り.jsonl   # 担当が文字起こしにいるかも確かめる
 
 終了コード: 0 = 書き出せた / 1 = 入力が読めない・書き出せない / 2 = 指定の誤り
 """
@@ -20,6 +21,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import sys
 from typing import Optional
 
@@ -140,6 +142,71 @@ def write_csv(path: str, rows: list, overwrite: bool = False) -> None:
         write_text(path, "\ufeff" + text, overwrite=overwrite)
 
 
+# ---------------------------------------------------------------- 文字起こしとの突き合わせ
+
+_HONORIFICS = re.compile(r"(さん|様|さま|氏|君|くん|ちゃん|部長|課長|係長|社長|主任|先生)$")
+
+
+def bare_name(name: str) -> str:
+    """敬称と（所属）を除いた名前。"""
+    name = re.sub(r"[（(].*?[)）]", "", name).strip()
+    return _HONORIFICS.sub("", name).strip()
+
+
+def squash(text: str) -> str:
+    """空白（全角も）をすべて除く。「高橋恵」と「高橋 恵」を同じとみなすため。"""
+    return re.sub(r"\s+", "", text)
+
+
+def load_transcript(path: str) -> tuple:
+    """parse_transcript.py の読み取り結果（JSON Lines）から、話者の集まりと本文の一覧を返す。"""
+    text, _ = read_text(path)
+    speakers, body = set(), []
+    for number, line in enumerate(text.split("\n"), start=1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            die(f"読み取り結果が JSON Lines ではありません（{number}行目）: {path}。parse_transcript.py の出力（--to jsonl）を渡してください")
+        if not isinstance(item, dict):
+            die(f"読み取り結果の{number}行目が発言の形ではありません: {path}")
+        if item.get("speaker"):
+            speakers.add(str(item["speaker"]))
+        body.append(str(item.get("text") or ""))
+    return speakers, body
+
+
+def name_in_transcript(name: str, speakers: set, body: list) -> bool:
+    """名前（敬称なし）が、話者か本文に出てくるか。空白の有無は区別しない。姓だけの一致も認める。"""
+    whole = squash(name)
+    surname = squash(name.split()[0]) if len(name.split()) > 1 else whole
+    haystack = squash("\n".join(body)) + "\n" + "\n".join(squash(sp) for sp in speakers)
+    if whole in haystack or surname in haystack:
+        return True
+    # 「高橋恵」（空白なし）と話者「高橋 恵」・「高橋さん」: 話者の姓で始まれば同じ人とみなす
+    for speaker in speakers:
+        parts = bare_name(speaker).split()
+        speaker_surname = squash(parts[0]) if parts else ""
+        if len(speaker_surname) >= 2 and whole.startswith(speaker_surname):
+            return True
+    return False
+
+
+def check_owners(rows: list, speakers: set, body: list) -> int:
+    """宿題の担当が文字起こしに見当たらなければ、その宿題の確認すること（CSV の「要確認」の列）に足す。足した件数を返す。"""
+    added = 0
+    for r in rows:
+        for owner in re.split(r"[、,，/／]", r["owner"]):
+            name = bare_name(owner)
+            if not name or "要確認" in name or "未定" in name:
+                continue
+            if not name_in_transcript(name, speakers, body):
+                r["checks"].append(f"担当「{owner.strip()}」が文字起こしに見当たりません（聞き間違い・表記ゆれの可能性）")
+                added += 1
+    return added
+
+
 def dates_from_minutes(data: object) -> tuple:
     """議事録の JSON から、会議の日と次回の日を取り出す（年まで書かれているものだけ）。"""
     base = nxt = None
@@ -162,6 +229,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("-o", "--output", required=True, help="書き出す CSV ファイル（- なら画面）")
     ap.add_argument("--base-date", type=iso_date, help="会議の日（例: 2026-12-03）。無ければ JSON の date を使う")
     ap.add_argument("--next-meeting", type=iso_date, help="次回の会議の日（「次回まで」を日付にする）")
+    ap.add_argument("--transcript", help="parse_transcript.py の読み取り結果（JSON Lines）。担当が文字起こしにいるかを確かめる")
     ap.add_argument("--overwrite", action="store_true", help="出力先のファイルが既にあれば置き換える")
     args = ap.parse_args(argv)
 
@@ -171,10 +239,15 @@ def main(argv: Optional[list] = None) -> int:
     base = args.base_date or base
     nxt = args.next_meeting or nxt
     rows = build_rows(extract_tasks(data), base, nxt)
+    if args.transcript:
+        check_owners(rows, *load_transcript(args.transcript))
     write_csv(args.output, rows, overwrite=args.overwrite)
     unsure = sum(1 for r in rows if r["checks"])
     where = "画面" if args.output == "-" else args.output
     print(f"宿題 {len(rows)}件を書き出しました（要確認 {unsure}件）: {where}", file=sys.stderr)
+    for r in rows:
+        if r["checks"]:
+            print(f"要確認: 宿題{r['no']}「{r['task']}」: {' / '.join(r['checks'])}", file=sys.stderr)
     if base is None:
         print("注意: 会議の日が分からないため、「来週金曜」などは日付にしていません（--base-date で指定）", file=sys.stderr)
     return EXIT_OK

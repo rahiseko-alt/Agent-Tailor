@@ -213,6 +213,70 @@ def _r_year_number_end(m, base, nxt):
     return dt.date(year, 12, 31), "ok", "", "date"
 
 
+def _nth_weekday(year: int, month: int, nth: Optional[int], weekday: int, words: str) -> dt.date:
+    """その月の第 nth の曜日（nth が None なら最後のその曜日）。"""
+    if nth is None:
+        last = _month_end(year, month)
+        return last - dt.timedelta(days=(last.weekday() - weekday) % 7)
+    first = dt.date(year, month, 1)
+    day = first + dt.timedelta(days=(weekday - first.weekday()) % 7 + 7 * (nth - 1))
+    if not 1 <= nth <= 5 or day.month != month:
+        raise _Invalid(f"その月に{words}はありません")
+    return day
+
+
+def _r_nth_weekday(m, base, nxt):
+    """「第2金曜」「最終金曜」「来月の第1月曜」「12月の最後の金曜」。"""
+    year_text, month_word, month_text, nth_text, weekday = m.group(1), m.group(2), m.group(3), m.group(4), m.group(6)
+    nth = int(nth_text) if nth_text else None
+    target = WEEKDAY_INDEX[weekday]
+    words = m.group(0)
+    if year_text and month_text:
+        return _nth_weekday(int(year_text), int(month_text), nth, target, words), "ok", "", "date"
+    base = _need(base)
+    if month_word:
+        first = _add_months(base.replace(day=1), _MONTH_OFFSET[month_word])
+        return _nth_weekday(first.year, first.month, nth, target, words), "ok", "", "date"
+    if month_text:
+        month = int(month_text)
+        if not 1 <= month <= 12:
+            raise _Invalid(f"存在しない月です（{words}）")
+        year = _infer_year(month, calendar.monthrange(base.year, month)[1], base, words)[0].year
+        return _nth_weekday(year, month, nth, target, words), "ok", "", "date"
+    # 月が言われていない: 会議の月で、過ぎていれば次の月（--past のときは、先なら前の月）
+    first = base.replace(day=1)
+    for _ in range(3):
+        try:
+            day = _nth_weekday(first.year, first.month, nth, target, words)
+        except _Invalid:
+            day = None
+        if day is not None and (day <= base if _OPTIONS["past"] else day >= base):
+            return day, "ok", "月は基準の日から補いました", "date"
+        first = _add_months(first, -1 if _OPTIONS["past"] else 1)
+    raise _Invalid(f"{words}を日付にできませんでした")
+
+
+def _r_week_number(m, base, nxt):
+    raise _Invalid(f"「{m.group(0)}」は週の数え方（1日を含む週から数えるか）で日付が変わるため、日付にしていません")
+
+
+def _r_wareki_month_part(m, base, nxt):
+    n = 1 if m.group(2) == "元" else int(m.group(2))
+    year = (2018 if m.group(1) in ("令和", "r") else 1988) + n
+    month = int(m.group(3))
+    if not 1 <= month <= 12:
+        raise _Invalid(f"存在しない月です（{m.group(0)}）")
+    return _month_part(year, month, m.group(4) or "", m.group(0))
+
+
+def _r_wareki_fiscal(m, base, nxt):
+    n = 1 if m.group(2) == "元" else int(m.group(2))
+    era = "令和" if m.group(1) in ("令和", "r") else "平成"
+    fiscal = (2018 if era == "令和" else 1988) + n
+    return (dt.date(fiscal + 1, 3, 31), "estimated",
+            f"4月始まりの年度として、{era}{m.group(2)}年度（{fiscal}年度）の終わりを{fiscal + 1}年3月31日と推定", "date")
+
+
 def _r_rel_month_day(m, base, nxt):
     base = _need(base)
     first = _add_months(base.replace(day=1), _MONTH_OFFSET[m.group(1)])
@@ -233,7 +297,10 @@ def _r_rel_days(m, base, nxt):
 def _r_day_of_month(m, base, nxt):
     base = _need(base)
     day = int(m.group(1))
-    month_first = base.replace(day=1) if day >= base.day else _add_months(base.replace(day=1), 1)
+    if _OPTIONS["past"]:
+        month_first = base.replace(day=1) if day <= base.day else _add_months(base.replace(day=1), -1)
+    else:
+        month_first = base.replace(day=1) if day >= base.day else _add_months(base.replace(day=1), 1)
     found = _date(month_first.year, month_first.month, day, m.group(0))
     return _with_weekday(found, m, (m.group(2), m.group(3)), "月は会議の日から補いました")
 
@@ -296,6 +363,12 @@ def _r_week_start(m, base, nxt):
 def _r_weekday(m, base, nxt):
     base = _need(base)
     target = WEEKDAY_INDEX[m.group(1) or m.group(2)]
+    if _OPTIONS["past"]:
+        # 会議の日を今日から求めるとき: 今日より前の、いちばん近いその曜日
+        back = (base.weekday() - target) % 7 or 7
+        note = ("今日と同じ曜日なので先週として推定（今日の可能性あり）" if back == 7
+                else "基準の日より前の、いちばん近いその曜日として推定")
+        return base - dt.timedelta(days=back), "estimated", note, "date"
     ahead = (target - base.weekday()) % 7
     if ahead == 0:
         return base + dt.timedelta(days=7), "estimated", "会議と同じ曜日なので翌週として推定（当日の可能性あり）", "date"
@@ -363,10 +436,15 @@ def _r_next_year_end(m, base, nxt):
     return dt.date(base.year + 1, 12, 31), "ok", "", "date"
 
 
+_FISCAL_OFFSET = {None: 0, "今": 0, "本": 0, "来": 1, "翌": 1, "再来": 2}
+
+
 def _r_fiscal_end(m, base, nxt):
+    """年度（4月始まり）。今年度・来年度・翌年度・再来年度・年度末。"""
     base = _need(base)
-    year = base.year + (1 if base.month >= 4 else 0) + (1 if m.group(1) else 0)
-    return dt.date(year, 3, 31), "estimated", "4月始まりの年度として、年度末を3月31日と推定", "date"
+    current = base.year if base.month >= 4 else base.year - 1  # いまの年度（2026-12-03 なら 2026年度）
+    fiscal = current + _FISCAL_OFFSET[m.group(1)]
+    return dt.date(fiscal + 1, 3, 31), "estimated", f"4月始まりの年度として、{fiscal}年度の終わりを{fiscal + 1}年3月31日と推定", "date"
 
 
 def _r_next_meeting(m, base, nxt):
@@ -406,6 +484,10 @@ def _r_noon(m, base, nxt):
 
 RULES = [
     (re.compile(r"(令和|r|平成|h)(元|\d{1,2})[年./-](\d{1,2})[月./-](\d{1,2})日?" + _WD), _r_wareki),
+    (re.compile(r"(令和|r|平成|h)(元|\d{1,2})年度(?:末|内|中|いっぱい)?"), _r_wareki_fiscal),
+    (re.compile(r"(令和|r|平成|h)(元|\d{1,2})年(\d{1,2})月の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?(?![\d日])"), _r_wareki_month_part),
+    (re.compile(r"(?:(\d{4})年)?(?:(今月|来月|翌月|再来月)|(?<!\d)(\d{1,2})月)?の?(?:第(\d)|(最終の?|最後の?))([月火水木金土日])曜?"), _r_nth_weekday),
+    (re.compile(r"(?:(?:今月|来月|翌月|再来月)|(?<!\d)\d{1,2}月)?の?第\d週目?の?(?:[月火水木金土日]曜?)?"), _r_week_number),
     (re.compile(r"(?<!\d)(\d{4})[年/.-](\d{1,2})[月/.-](\d{1,2})日?" + _WD), _r_ymd),
     (re.compile(r"(再来年|来年|翌年|今年|本年)の?(\d{1,2})月(\d{1,2})日" + _WD), _r_year_word_md),
     (re.compile(r"(再来年|来年|翌年|今年|本年)の?(\d{1,2})/(\d{1,2})(?![\d/])日?" + _WD), _r_year_word_md),
@@ -435,7 +517,7 @@ RULES = [
     (re.compile(r"(来年|翌年|再来年|今年)?の?(?<!\d)(\d{1,2})月(?!\d)の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?"), _r_month_number_part),
     (re.compile(r"月末|末日|月内|月中|月いっぱい"), _r_month_end),
     (re.compile(r"月初め?|月頭"), _r_month_start),
-    (re.compile(r"(来)?年度(?:内|末|中|いっぱい)|今年度(?:内|末|中|いっぱい)?"), _r_fiscal_end),
+    (re.compile(r"(今|本|来|翌|再来)年度(?:内|末|中|いっぱい)?|()年度(?:内|末|中|いっぱい)"), _r_fiscal_end),
     (re.compile(r"来年(?:中|内|いっぱい|末)"), _r_next_year_end),
     (re.compile(r"年内|今年中|今年いっぱい|年末"), _r_year_end),
     (re.compile(r"次回|次の(?:会議|打ち?合わせ|ミーティング|定例)"), _r_next_meeting),
@@ -447,7 +529,10 @@ RULES = [
 ]
 
 # 繰り返しの予定。1つの期限ではないので、日付が出ても「推定」にする
-_RECURRING = re.compile(r"毎週|毎月|毎日|毎朝|毎晩|毎年|毎回|隔週|隔月|定期的|週\d回|月\d回")
+_RECURRING = re.compile(r"毎週|毎月|毎日|毎朝|毎晩|毎年|毎回|隔週|隔月|隔日|定期的|週\d回|月\d回|毎に"
+                        r"|(?:[月火水木金土日]曜?|日|週|週間|月|年|回|\d)ごと|(?:日|週|週間|月|年|\d)(?:おき|置き)")
+# 「1日おき」「2週おき」「3か月ごと」のような間隔だけの言い方。次の1回も決まらないので日付にしない
+_INTERVAL = re.compile(r"\d+(?:日|週間?|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|年)(?:おき|置き|ごと|毎に?)")
 
 
 def _overlaps(span: tuple, taken: list) -> bool:
@@ -504,6 +589,10 @@ def _normalize(text, base, next_meeting) -> dict:
 
     if times:
         result["time"] = times[0]
+    interval = _INTERVAL.search(s)
+    if interval:
+        result.update(status="no_date", time=None, note=f"繰り返しの予定（{interval.group(0)}）で、1つの期限ではありません")
+        return _finish(result)
     recurring = _RECURRING.search(s)
     distinct = sorted({d[1] for d in dates})
     if len(distinct) > 1:
@@ -522,8 +611,13 @@ def _normalize(text, base, next_meeting) -> dict:
                 result["status"] = "estimated"
             result["note"] = f"繰り返しの予定（{recurring.group(0)}）なので、次の1回を日付にしました" + (f"（{result['note']}）" if result["note"] else "")
         elif _OPTIONS["past"]:
-            # 会議の日を今日から求めるとき: 前の日になるのが当たり前なので「過去の日付」にはしない
-            result["note"] = result["note"] or "基準の日から求めました"
+            # 会議の日を今日から求めるとき: 前の日になるのが当たり前なので「過去の日付」にはしない。
+            # 後の日になったら、会議の日としてはおかしいので推定にして確かめてもらう
+            if base is not None and day > base:
+                result["status"] = "mismatch" if result["status"] == "mismatch" else "estimated"
+                result["note"] = "基準の日（今日）より後の日付です" + (f"（{result['note']}）" if result["note"] else "")
+            else:
+                result["note"] = result["note"] or "基準の日から求めました"
         elif base is not None and day < base and status in ("ok", "estimated"):
             result["status"] = "past"
             result["note"] = "会議の日より前の日付です" + (f"（{result['note']}）" if result["note"] else "")

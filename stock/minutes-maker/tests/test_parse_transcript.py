@@ -180,6 +180,41 @@ class ReviewRegressionTest(unittest.TestCase):
         self.assertEqual((r.utterances[0].speaker, r.utterances[0].text), ("山田", "はい"))
 
 
+class ArrowInMemoTest(unittest.TestCase):
+    """再レビュー1: メモの中の「時刻 -> 時刻」で、ファイル全体を字幕とみなしたり、後ろの文を捨てたりしない。"""
+
+    def parse(self, text, name="memo.txt"):
+        return pt.parse(text.encode("utf-8"), name)
+
+    def test_time_change_lines_stay_text(self):
+        for line in ("開始は 10:00 -> 10:30 に変更", "9:30 --> 10:00 で開始に決定", "10:00 --> 10:30",
+                     "00:00:01.000 --> 00:00:02.000 で開始に決定", "00:01.000 --> 00:02.000 の区間を切り出す"):
+            with self.subTest(line=line):
+                r = self.parse(f"打ち合わせメモ\n{line}\n山田: 了解です\n")
+                self.assertEqual(r.fmt, "txt")
+                self.assertEqual([u.text for u in r.utterances], ["打ち合わせメモ", line, "了解です"])
+
+    def test_timing_with_text_inside_subtitles_is_kept(self):
+        r = self.parse("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n山田: はい\n\n"
+                       "00:00:04.000 --> 00:00:06.000 で開始に決定\n佐藤: 了解\n", "a.vtt")
+        texts = " ".join(u.text for u in r.utterances)
+        self.assertIn("00:00:04.000 --> 00:00:06.000 で開始に決定", texts)
+        self.assertIn("了解", texts)
+
+    def test_cue_settings_still_accepted(self):
+        r = self.parse("WEBVTT\n\n00:00:01.000 --> 00:00:03.000 align:start line:0 position:10%\n山田: はい\n", "a.vtt")
+        self.assertEqual([(u.time, u.speaker, u.text) for u in r.utterances], [("00:00:01", "山田", "はい")])
+        r = self.parse("1\n00:00:01,000 --> 00:00:02,000 X1:100 X2:200 Y1:10 Y2:20\n山田: はい\n", "a.srt")
+        self.assertEqual([(u.time, u.speaker, u.text) for u in r.utterances], [("00:00:01", "山田", "はい")])
+
+    def test_timestamps_without_milliseconds_are_not_timing(self):
+        self.assertFalse(pt.is_timing_line("00:00:01 --> 00:00:02"))
+        self.assertFalse(pt.is_timing_line("00:00:01.000 -> 00:00:02.000"))
+        self.assertTrue(pt.is_timing_line("00:00:01.000 --> 00:00:02.000"))
+        self.assertFalse(pt.is_timing_line("01.000 --> 02.500"))
+        self.assertTrue(pt.is_timing_line("00:01.000 --> 00:02.500"))
+
+
 class UnreadableFileTest(unittest.TestCase):
     CASES = {
         "a.mp3": (b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 64, "音声・動画"),
@@ -197,7 +232,17 @@ class UnreadableFileTest(unittest.TestCase):
         "m.webp": (b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 64, "画像"),
         "n.heic": (b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00" + b"\x00" * 64, "画像"),
         "o.bin": (b"\x01\x02\x00\x00\x00\x07\x00\x00\x00\x00\x10\x00\x00\x01" * 10, "文字のファイルではない"),
+        "p.aiff": (b"FORM\x00\x00\x10\x00AIFFCOMM" + b"\x00" * 64, "音声・動画"),
     }
+
+    def test_text_that_starts_like_magic_is_read(self):
+        # 再レビュー8: 「FORM」「ID3」「ftyp」で始まる文字のメモは、音声と取り違えない
+        for text in ("FORMの改修について\n山田: 来週から始めます\n", "ID3タグの件\n山田: 調べます\n",
+                     "abcdftyp の話\n山田: はい\n", "FORM AIFF の書式\n山田: はい\n"):
+            with self.subTest(text=text[:8]):
+                r = pt.parse(text.encode("utf-8"), "memo.txt")
+                self.assertEqual(r.utterances[0].text, text.split("\n")[0])
+                self.assertEqual(r.utterances[-1].speaker, "山田")
 
     def test_rejected_with_exit_1_and_reason(self):
         with tempfile.TemporaryDirectory() as tmp:

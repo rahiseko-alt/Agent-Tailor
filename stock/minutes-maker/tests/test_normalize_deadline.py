@@ -83,7 +83,39 @@ class DeadlineTableTest(unittest.TestCase):
         ("来年3月末", "2027-03-31", "ok"),
         ("2027年度末", "2028-03-31", "estimated"),
         ("2026年度内", "2027-03-31", "estimated"),
-        # 繰り返しの予定は「確定」にしない（レビュー1）
+        # 第N・最終の曜日（再レビュー3）。2026年12月の金曜は 4・11・18・25
+        ("第2金曜", "2026-12-11", "ok"),
+        ("最終金曜", "2026-12-25", "ok"),
+        ("最後の金曜", "2026-12-25", "ok"),
+        ("最終の金曜", "2026-12-25", "ok"),
+        ("第1金曜", "2026-12-04", "ok"),  # 12月の第1金曜（12/4）はまだ来ていない
+        ("12月の第1金曜", "2026-12-04", "ok"),
+        ("来月の第1月曜", "2027-01-04", "ok"),
+        ("今月の最終金曜", "2026-12-25", "ok"),
+        ("1月の第3水曜", "2027-01-20", "ok"),
+        ("2027年2月の最終月曜", "2027-02-22", "ok"),
+        ("第二金曜まで", "2026-12-11", "ok"),
+        ("第2週の金曜", None, "unparsed"),
+        ("12月第2週まで", None, "unparsed"),
+        # 年度（再レビュー4）。2026-12-03 は 2026年度（2026年4月〜2027年3月）
+        ("今年度末", "2027-03-31", "estimated"),
+        ("年度内", "2027-03-31", "estimated"),
+        ("来年度末", "2028-03-31", "estimated"),
+        ("翌年度末", "2028-03-31", "estimated"),
+        ("再来年度末", "2029-03-31", "estimated"),
+        ("令和8年度末", "2027-03-31", "estimated"),
+        ("R9年度", "2028-03-31", "estimated"),
+        ("令和9年度内", "2028-03-31", "estimated"),
+        ("令和9年1月15日", "2027-01-15", "ok"),
+        ("令和9年3月末", "2027-03-31", "ok"),
+        # 繰り返しの予定は「確定」にしない（レビュー1・再レビュー7）
+        ("金曜ごと", "2026-12-04", "estimated"),
+        ("金曜日ごとに", "2026-12-04", "estimated"),
+        ("1日おき", None, "no_date"),
+        ("2週おき", None, "no_date"),
+        ("3か月ごと", None, "no_date"),
+        ("隔日", None, "no_date"),
+        ("毎月第2金曜", "2026-12-11", "estimated"),
         ("毎週金曜", "2026-12-04", "estimated"),
         ("隔週月曜", "2026-12-07", "estimated"),
         ("毎月10日", None, "no_date"),
@@ -188,6 +220,29 @@ class OptionsTest(unittest.TestCase):
         r = normalize("12月20日", today, past=True)
         self.assertEqual(r["date"], "2025-12-20")
         self.assertIn("前の年", r["note"])
+
+    def test_past_option_weekday_only(self):
+        # 再レビュー2: --past では、曜日だけの言い方を今日より後の日にしない
+        today = dt.date(2026, 12, 3)  # 木曜
+        for text, date in (("月曜の会議", "2026-11-30"), ("金曜", "2026-11-27"), ("木曜", "2026-11-26"),
+                           ("(水)", "2026-12-02"), ("第2金曜", "2026-11-13"), ("最終金曜", "2026-11-27"),
+                           ("15日の会議", "2026-11-15")):
+            with self.subTest(text=text):
+                r = normalize(text, today, past=True)
+                self.assertEqual(r["date"], date)
+                self.assertLessEqual(r["date"], today.isoformat())
+        r = normalize("月曜の会議", today, past=True)
+        self.assertEqual(r["status"], "estimated")
+        self.assertTrue(r["needs_check"])
+
+    def test_past_option_flags_future(self):
+        r = normalize("明日", dt.date(2026, 12, 3), past=True)
+        self.assertEqual((r["date"], r["status"]), ("2026-12-04", "estimated"))
+        self.assertIn("より後", r["note"])
+
+    def test_nth_weekday_missing(self):
+        r = normalize("12月の第5金曜", BASE)
+        self.assertEqual((r["date"], r["status"]), (None, "unparsed"))
 
     def test_leap_year_rolls_forward(self):
         r = normalize("2/29", dt.date(2027, 12, 1))

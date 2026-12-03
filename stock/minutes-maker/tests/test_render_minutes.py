@@ -165,6 +165,17 @@ class UnknownsTest(unittest.TestCase):
         self.assertIn("- 金額の桁", md)
         self.assertIn("- 文字起こしの話者「田中」が参加者にいません", md)
 
+    def test_owner_without_space_matches_speaker(self):
+        # 再レビュー9: 担当「高橋恵」と話者「高橋 恵」は同じ人。要確認にしない
+        transcript = self.dir / "t.jsonl"
+        transcript.write_text(json.dumps({"time": "00:00:01", "speaker": "高橋 恵", "text": "やります"}, ensure_ascii=False) + "\n",
+                              encoding="utf-8")
+        _, md = self.render({"title": "定例", "date": "2026-12-03", "participants": ["高橋恵"],
+                             "tasks": [{"task": "チラシ", "owner": "高橋恵", "due": "12/5"}]}, "--transcript", transcript)
+        self.assertNotIn("見当たりません", md)
+        self.assertNotIn("参加者にいません", md)
+        self.assertIn("| 1 | チラシ | 高橋恵 |", md)
+
     def test_tasks_null(self):
         # レビュー12b: "tasks": null は宿題なしとして扱う
         _, md = self.render({"title": "定例", "date": "2026-12-03", "participants": ["山田"], "tasks": None})

@@ -13,7 +13,6 @@ JSON の形は references/minutes-json.md。分からない項目は【要確認
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import re
 import sys
@@ -22,13 +21,14 @@ from typing import Optional
 sys.dont_write_bytecode = True  # プラグインのフォルダに __pycache__ を作らない
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import (  # noqa: E402
-    EXIT_OK, JpArgumentParser, check_writable, die, get_field, has_field, iso_date, read_text, setup_stdio, write_text,
+    EXIT_OK, JpArgumentParser, check_writable, die, get_field, has_field, iso_date, setup_stdio, write_text,
 )
 from normalize_deadline import normalize  # noqa: E402
-from tasks_to_csv import build_rows, dates_from_minutes, extract_tasks, load_json, rows_to_csv  # noqa: E402
+from tasks_to_csv import (  # noqa: E402
+    bare_name, build_rows, check_owners, dates_from_minutes, extract_tasks, load_json, load_transcript, rows_to_csv, squash,
+)
 
 UNSURE = "【要確認】"
-_HONORIFICS = re.compile(r"(さん|様|さま|氏|君|くん|ちゃん|部長|課長|係長|社長|主任|先生)$")
 
 
 _OWNER_CHECK = ("担当が決まっていません", "担当「")
@@ -189,44 +189,23 @@ def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: O
     return "\n".join(out), unsure
 
 
-def _bare(name: str) -> str:
-    name = re.sub(r"[（(].*?[)）]", "", name).strip()
-    return _HONORIFICS.sub("", name).strip()
+_bare = bare_name  # 敬称と（所属）を除いた名前
 
 
 def check_against_transcript(data: dict, rows: list, path: str) -> list:
-    """宿題の担当が文字起こしに出てくるか、話者が参加者にいるかを確かめる。
+    """宿題の担当が文字起こしに出てくるか、話者が参加者にいるかを確かめる（空白の有無は区別しない）。
 
     担当が見当たらないときは、その宿題の確認すること（CSV の「要確認」の列）に足す。
     戻り値は、宿題に入らない確認（参加者にいない話者）の一覧。
     """
-    text, _ = read_text(path)
-    speakers, body = set(), []
-    for number, line in enumerate(text.split("\n"), start=1):
-        if not line.strip():
-            continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            die(f"読み取り結果が JSON Lines ではありません（{number}行目）: {path}。parse_transcript.py の出力（--to jsonl）を渡してください")
-        if item.get("speaker"):
-            speakers.add(item["speaker"])
-        body.append(item.get("text") or "")
-    haystack = "\n".join(body) + "\n" + "\n".join(speakers)
-    for r in rows:
-        for owner in re.split(r"[、,，/／]", r["owner"]):
-            name = _bare(owner)
-            if not name or "要確認" in name or "未定" in name:
-                continue
-            surname = name.split()[0] if " " in name else name
-            if name not in haystack and surname not in haystack:
-                r["checks"].append(f"担当「{owner.strip()}」が文字起こしに見当たりません（聞き間違い・表記ゆれの可能性）")
+    speakers, body = load_transcript(path)
+    check_owners(rows, speakers, body)
     findings = []
-    participants = _text(get_field(data, "participants"))
+    participants = squash(_text(get_field(data, "participants")))
     for speaker in sorted(speakers):
-        name = _bare(speaker)
-        surname = name.split()[0] if " " in name else name
-        if participants and name not in participants and surname not in participants:
+        name = bare_name(speaker)
+        surname = squash(name.split()[0]) if len(name.split()) > 1 else squash(name)
+        if participants and squash(name) not in participants and surname not in participants:
             findings.append(f"文字起こしの話者「{speaker}」が参加者にいません")
     return findings
 

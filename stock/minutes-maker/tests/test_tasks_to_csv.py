@@ -26,6 +26,17 @@ def read_csv(path):
     return raw, list(csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline="")))
 
 
+class OwnerMatchTest(unittest.TestCase):
+    def test_whitespace_ignored(self):
+        # 再レビュー9: 「高橋恵」と「高橋 恵」・「高橋　恵」（全角の空白）は同じ人
+        for speaker in ("高橋 恵", "高橋　恵", "高橋恵", "高橋さん"):
+            with self.subTest(speaker=speaker):
+                self.assertTrue(tc.name_in_transcript("高橋恵", {speaker}, []))
+        self.assertTrue(tc.name_in_transcript("高橋 恵", {"高橋恵"}, []))
+        self.assertTrue(tc.name_in_transcript("高橋 恵", set(), ["高橋恵さんにお願いします"]))
+        self.assertFalse(tc.name_in_transcript("高橋恵", {"山田 太郎"}, ["見積書を作る"]))
+
+
 class BuildRowsTest(unittest.TestCase):
     def test_english_and_japanese_keys(self):
         rows = tc.build_rows([
@@ -143,6 +154,36 @@ class CsvFormatTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8"))
             self.assertEqual(len(read_csv(out)[1]), 1)
         self.assertEqual(tc.extract_tasks({"tasks": None}), [])
+
+    def write_transcript(self, *lines):
+        path = self.dir / "読み取り.jsonl"
+        path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+        return path
+
+    def test_transcript_option_checks_owners(self):
+        # 再レビュー10: 宿題だけの流れでも、担当が文字起こしにいるかを確かめる
+        transcript = self.write_transcript({"time": "00:00:01", "speaker": "山田 太郎", "text": "見積書は私が作ります"},
+                                           {"time": "00:00:05", "speaker": "高橋 恵", "text": "チラシは私が"})
+        tasks = self.dir / "宿題.json"
+        tasks.write_text(json.dumps({"date": "2026-12-03", "tasks": [
+            {"task": "見積書", "owner": "山田さん", "due": "12/5"},
+            {"task": "チラシ", "owner": "高橋恵", "due": "12/5"},
+            {"task": "連絡", "owner": "田中", "due": "12/5"},
+        ]}, ensure_ascii=False), encoding="utf-8")
+        out = self.dir / "宿題一覧.csv"
+        proc = run_cli(tasks, "-o", out, "--transcript", transcript)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8"))
+        rows = read_csv(out)[1]
+        self.assertEqual([r[6] for r in rows[1:]], ["", "", "要確認"])
+        self.assertIn("担当「田中」が文字起こしに見当たりません", rows[3][7])
+        self.assertIn("要確認: 宿題3「連絡」", proc.stderr.decode("utf-8"))
+
+    def test_transcript_not_jsonl(self):
+        bad = self.dir / "bad.jsonl"
+        bad.write_text("WEBVTT\n", encoding="utf-8")
+        proc = run_cli(FIXTURES / "minutes.json", "-o", self.dir / "x.csv", "--transcript", bad)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("JSON Lines ではありません", proc.stderr.decode("utf-8"))
 
     def test_stdin_to_stdout(self):
         proc = run_cli("-", "-o", "-", "--base-date", "2026-12-03",
