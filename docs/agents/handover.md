@@ -12,7 +12,7 @@
 
 **決めたこと**
 
-- AGENTS.md の一番上に目的を置き、公式の推奨（https://code.claude.com/docs/en/memory ・ https://code.claude.com/docs/en/best-practices）に沿って、確認のコマンド・決まり・進め方・説明の書き方・注意点だけに絞った（利用者の指示）
+- AGENTS.md の一番上に目的を置き、公式の推奨（https://code.claude.com/docs/en/memory ・ https://code.claude.com/docs/en/best-practices）に沿って、確認のコマンド・してよいこと／聞くこと／しないこと・進め方・保存と提出・説明の書き方（見本つき）・注意点だけに絞った。AGENTS.md の公式サイト・GitHub・OpenAI の推奨とも照らし合わせた（利用者の指示）
 - 進め方の早見表（flow-map.md）は廃止し、引き継ぎメモの書き方は、メモを触るときだけ読み込まれる `.claude/rules/handover.md` に移した
 - 避けると決めた呼び名を、Agent Tailor と agent-sprint の全ファイル・全履歴から消した（利用者の指示）
 
