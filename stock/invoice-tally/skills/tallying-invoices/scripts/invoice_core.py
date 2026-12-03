@@ -807,8 +807,9 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
                     found.append(Duplicate(OFFSET, f"同じ請求書番号（{a.invoice_number}）で、合計の符号が逆"
                                                    f"（{yen(ta)} と {yen(tb)}）。返品・訂正の可能性があります", [a, b]))
                 elif date_differs and total_differs:
-                    found.append(Duplicate(DUP_MAYBE, f"同じ取引先・同じ請求書番号（{a.invoice_number}）ですが、"
-                                                      "発行日も合計も違います。番号の振り直しの可能性があります", [a, b]))
+                    reason = (f"同じ取引先・同じ請求書番号（{a.invoice_number}）ですが、"
+                              "発行日も合計も違います。番号の振り直しの可能性があります")
+                    found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
                 else:
                     sure.join(a, b)
                     sure_pairs.append((a, b))

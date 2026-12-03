@@ -385,8 +385,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_output_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("--for-sheets", "--no-bom", dest="for_sheets", action="store_true",
-                       help="Google スプレッドシート向けに作る（BOM なし。数や日付に見える請求書番号の頭に ' を付ける）。"
-                            "既定は Excel 向け（BOM 付き）")
+                       help="Google スプレッドシート向けに作る（BOM なし。"
+                            "数や日付に見える請求書番号の頭に ' を付ける）。既定は Excel 向け（BOM 付き）")
         p.add_argument("--overwrite", action="store_true", help="同じ名前のファイルがあっても上書きする")
 
     def add_exclude(p: argparse.ArgumentParser) -> None:
