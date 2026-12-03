@@ -1,6 +1,6 @@
 #!/bin/sh
 # 作業を終える直前に自動で動く仕組み（Stop）。
-# 振り分け役か Agent Tailor を変えたのに検査が落ちていたら、終わらせずに直させる（終了コード2）。
+# 振り分け役・Agent Tailor・ストック製品を変えたのに検査が落ちていたら、終わらせずに直させる（終了コード2）。
 set -u
 dir="${CLAUDE_PROJECT_DIR:-.}"
 input=$(cat)
@@ -17,6 +17,9 @@ if echo "$changed" | grep -q '^\.claude/router/'; then
 fi
 if echo "$changed" | grep -q '^plugins/agent-tailor/'; then
   sh tests/tailor-check.test.sh >/dev/null 2>&1 || fail="$fail tests/tailor-check.test.sh"
+fi
+if echo "$changed" | grep -q '^stock/'; then
+  sh tests/stock.test.sh >/dev/null 2>&1 || fail="$fail tests/stock.test.sh"
 fi
 python3 .claude/hooks/banned-words.py --scan || fail="$fail 使わない呼び名"
 if [ -n "$fail" ]; then
