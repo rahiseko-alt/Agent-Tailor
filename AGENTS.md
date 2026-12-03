@@ -1,64 +1,49 @@
 # AGENTS.md
 
-## Agent skills
+## 目的
 
-Skills come from [mattpocock/skills](https://github.com/mattpocock/skills), installed into `.claude/skills/` with `npx skills add mattpocock/skills` and pinned in `skills-lock.json`. Do not edit them locally; update with `npx skills update`.
+顧客の仕事を聞き取り、その顧客専用の AI エージェントを仕立てて売る。ここには仕立て役の Agent Tailor とその作り方を置く。作ったエージェントはそれぞれ専用のリポジトリに置き、ここには置かない。
 
-### Issue tracker
+利用者は非エンジニア。どの命令を打てばよいかを知っている前提で話さない。
 
-Issues and specs live as GitHub issues in this repo, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+## 確認のコマンド
 
-### Domain docs
+- 振り分け役を直したら: `sh tests/route.test.sh`
+- Agent Tailor を直したら: `sh tests/tailor-check.test.sh`
+- 引き継ぎメモに足したら: `sh .claude/hooks/handover-trim.sh`
 
-Single-context: `CONTEXT.md` at the repo root, ADRs in `docs/adr/`. Both are created lazily by `domain-modeling`. See `docs/agents/domain.md`.
+## 利用者の決まり
 
-While working on the template itself, see `.claude/rules/template.md` (loaded only when `.template/` files are touched).
+- 方向の提案・おすすめ・判断の依頼の前に、大手企業や道具の作り手（Anthropic など）が実際にどうしているかを調べ、直リンクを付ける。
+- あいまいな依頼（「なんか違う」「改善して」など）は、どの仕事か・何が起きたか・本来どうなるべきか（例を1つ）・範囲を確かめてから動く。わかる分は埋め、聞くのは一度に2問まで、おすすめの答えを付ける。
+- 一歩ずつ承認させない。妥当な初期値で決めて動き、結果を報告する。聞くのは、利用者にしか決められず元に戻せないこと（お金、契約、利用者のデータの削除、これまで許可されていない種類の外への行動）だけ。利用者が決めた繰り返しの仕事は、1件ごとの承認なしで進める。
+- 作るエージェントには、自分の成果を測り、直し、何を変えたかを記録する仕組みを入れる。
+- 利用者の Drive・メール・予定は、その仕事のために利用者が指定したフォルダとファイルだけを開く。検索しない。指定が無ければ尋ねる。Drive にファイルやフォルダを作るのも、その仕事で了承を得てから。
+- Drive にファイルを作る・直したら、同じ回のうちにその仕事のリポジトリ（作ったエージェントならその専用リポジトリ）の `docs/drive/<ファイル名>/` に同じ中身を残す（表は1枚ごとに CSV、文書は Markdown）。`README.md` に Drive のファイル名・ID・URL・目的・最後にそろえた日を書く。リポジトリが公開なら、書く前に一度だけ伝える。
+- 作る前に、同じことができる既存の道具・ライブラリ・サービスを探し、その上に作る。一から書くのは足りない部分だけにし、理由を言う。
 
-## Navigation (repo-local)
+## 進め方
 
-This repo may be driven by a non-engineer. Never assume the user knows which slash command to run.
+- 新規開発・機能追加は `/grill-with-docs` → `/conduct`。設計改善は `/improve-codebase-architecture` で候補を出し、利用者が選んだものだけをこの流れに乗せる。
+- 会話の最初の返事の冒頭で `s` を出す。利用者が「s」「開始」だけなら `s`、「f」「終了」だけなら `f`。
+- 会話をまたいで残るのは `docs/agents/handover.md` だけ。成果を提出したとき・方針を決めたときに1件書いて送り、`f` では本番の版（main）まで入れる。書式は `.claude/rules/handover.md`。
+- 時刻を決めた自分宛ての見回り（`send_later`・`create_trigger`・`/loop` など）は予約しない。PR は `subscribe_pr_activity` で届く知らせだけで見守る。利用者がその場で頼んだときだけ例外。
+- 作るエージェントのリポジトリにも、`CLAUDE.md`・`AGENTS.md`・引き継ぎメモ・`s`・`f` の同じ仕組みを入れる。
 
-- **Research best practices first.** Before proposing a direction, recommending an option, or asking the user to decide, research how established companies and the tool vendors (e.g. Anthropic) actually do it, and cite direct links. Never recommend from your own assumption. (User's standing instruction.)
-- **Clarify vague statements before acting.** When the user says something vague (「なんか違う」「いい感じに」「改善して」), pin it down to the granularity you can act on: which job, which output, what happened, what it should be (one concrete example), and the scope. Fill in what the conversation or Drive already tells you; ask the rest at most two questions at a time, each with a recommended answer, then restate it in one line and confirm. (User's standing instruction.)
-- **Don't make the user approve each step. Agents grow and produce results on their own.** The user's biggest complaint is being asked to confirm things. Decide with sensible defaults and act; report results, not questions. Ask only when a choice is truly the user's and cannot be undone (money, contracts, deleting their data, a new kind of outward action never authorized before). Recurring work the user has set up (e.g. daily sales emails within the agreed rules) runs without per-item approval. Every agent you build must include a self-improvement loop: measure its own outcomes, adjust, and log what it changed. (User's standing instruction, 2026-11-06.)
-- **Everything left on Drive is also recorded in this repo, and kept in sync.** Whenever an agent creates or updates a file on the user's Google Drive, write the same content (spreadsheets as one CSV per sheet, docs as Markdown) under `docs/drive/<file name>/` of the repository that owns that work (a built agent's own private repo; this repo only for Agent Tailor's own files) in the same turn, with a `README.md` holding the Drive file name, file ID, URL, purpose and last-synced date. Update the repo copy every time the Drive file changes. If the repo is public, tell the user once before writing; if they say to go ahead as is, copy it (user's decision, 2026-11-05). (User's standing instruction.)
-- **Never read the user's files on your own.** On Google Drive (and Gmail, Calendar, or any other connected account), open only the folders and files the user has named for the task at hand. No searching the Drive, no full-text search, no opening files outside the named folder, even to "fill in what Drive already tells you". If nothing has been named, ask which folder to use. Creating folders or files on Drive also needs the user's go-ahead for that task. (User's standing instruction, 2026-11-10; it overrides the "fill in from Drive" wording above.)
-- **No reinventing the wheel. Stand on the shoulders of giants.** Before building anything, look for an existing framework, SDK, library, or service that already does it, and build on top of it. Write from scratch only what nothing existing covers, and say why. (User's standing instruction.)
+## 説明の書き方
 
-- **Agent Tailor is available in every session of this repo** through `.claude/skills/make-sellable-agent` (a link to `plugins/agent-tailor/skills/make-sellable-agent`, the single source). When the user asks to make an agent for a customer or a job (e.g. 「〇〇のエージェントを作って」), use that skill. Cloud sessions do not load plugins enabled in `.claude/settings.json`, which is why it is linked as a repo skill instead.
-- The `next-step` skill (`.claude/skills/next-step/`, repo-local, not from mattpocock/skills) diagnoses where the work currently stands and proposes exactly one command to run next.
-- `docs/agents/flow-map.md` and `docs/agents/handover.md` are loaded into every session by the official `@path` import at the end of this file (see https://code.claude.com/docs/en/memory). `CLAUDE.md` imports this file for sessions that read only `CLAUDE.md`. The `SessionStart` hook only cleans up template copies and warns when the handover is over its limit.
-- Before writing implementation code for a request that has not been through the flow, run `next-step` first. Skip it only if the user explicitly says to go straight to code.
-- Session ceremonies: `s` reports where the last session left off (run it at the top of the first reply of every session, unprompted); `f` drives the repo to a state where the container can be destroyed safely and then declares, with evidence, whether it is safe to close. Both are repo-local skills, triggered by the bare letter or the slash command.
-- Never schedule timed check-ins on yourself (`send_later`, `create_trigger`, `/loop`, `ScheduleWakeup` or similar), including the default "safety-net check-in" after opening a PR. Watch PRs only through event delivery (`subscribe_pr_activity`). The only exception is a check-in the user explicitly asks for in the moment.
-- `docs/agents/handover.md` carries state across sessions: the container is ephemeral, so anything not written there is lost. Append a new entry at the top when work is shipped or a direction is agreed, run `.claude/hooks/handover-trim.sh`, and commit it immediately. A new session reads the handover from the default branch, so `f` always lands the handover on `main` (user's decision, 2026-11-15). `.claude/hooks/handover-trim.sh` owns the retention number; don't restate it elsewhere.
-- **Every agent repository Agent Tailor builds gets the same memory mechanism**: `CLAUDE.md` (`@AGENTS.md`), an `AGENTS.md` that imports `docs/agent/handover.md`, and the `s` / `f` skills. Templates are in `plugins/agent-tailor/skills/make-sellable-agent/assets/agent-repo/` (user's decision, 2026-11-15).
+報告と提案は、結論（1行）→ 理由（2〜3行）→ 次（1行）の順で書く。`s` と `f` は各部品が決めた型を使う。
 
-## Development flow
+- 専門用語は日常語に置き換える（CI → 自動チェック、draft PR → 下書きとして提出した変更、レビューコメント → 指摘、スキル → 部品、リポジトリ → 置き場所）。
+- 事実と推測を混ぜない。確証が無ければ「わからない」、確認が失敗したら「確認できませんでした」と書く。
+- 選択肢は、おすすめを1つ先に出す。
 
-### Starting new work, or adding a feature to an existing codebase
+## 注意点
 
-`/grill-with-docs` -> `/conduct`
+- 流れを飛ばして実装するときは（利用者が「そのまま作って」と言ったとき）、部品が代わりに読んでくれないので、先に `CONTEXT.md` と該当範囲の `docs/adr/` を読み、依頼と食い違えば一言伝える。
+- `/code-review` は `docs/adr/` を自分では読まない。Standards 軸の指示文に該当範囲の ADR をそのまま貼り、矛盾は違反として扱わせる。
+- `/grill-me` は記録を残さないので使わない。入口は `/grill-with-docs`。
+- `skills-lock.json` に載っている部品は手元で直さない。更新は `npx skills update`。`/setup-matt-pocock-skills` が `docs/agents/*.md` を上書きするときは、ひな形に無い節を残す。
+- `tests/template-cleanup.test.sh` は、ひな型（`.template/` がある置き場所）でしか通らない。ここでは失敗して正常。
 
-`/conduct` (repo-local, `.claude/skills/conduct/`) runs everything after the first conversation without asking the user anything except at the mid-point check and the final check: spec, design review, tickets, implementation, final review, fixes, and merge on GO. Each stage is handed to an assignee (tool + model) picked by the router (`.claude/router/route.sh`) from the role table (`.claude/router/roles.txt`). Swapping models means editing only that table. When Codex and Gemini are unavailable it continues in solo mode with Claude and records the other vendors' reviews as `deferred-review` issues for later.
-
-The manual path still works: `/grill-with-docs` -> `/to-spec` (when a spec is warranted) -> `/to-tickets` -> `/implement`
-
-`/grill-with-docs` is the single entry point, whether or not code exists yet. It drives both `/grilling` and
-`/domain-modeling`, so the vocabulary and the decisions land in `CONTEXT.md` and `docs/adr/` instead of
-evaporating with the session. Those files are created lazily, so there is nothing to write and nothing to skip
-when a repo is still empty. `/grill-me` is installed but deliberately unused: it runs `/grilling` alone, so it
-records nothing.
-
-`/implement` drives `/tdd` at pre-agreed seams: red -> green, one behaviour at a time, tested through the public interface rather than implementation details, one vertical slice per loop. It closes with `/code-review` before committing.
-
-### Before a large feature, when code is hard to test, or when structure has grown complex
-
-`/improve-codebase-architecture` -> pick a candidate -> `/grill-with-docs` or `/codebase-design` -> `/to-spec` -> `/to-tickets` -> `/implement`
-
-`/improve-codebase-architecture` is a survey: it explores the codebase and hands back candidates. It never rewrites code on its own. Only the candidate the user picks goes through the flow above.
-
-## Loaded every session (official imports)
-
-@docs/agents/flow-map.md
 @docs/agents/handover.md

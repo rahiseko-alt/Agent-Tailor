@@ -4,8 +4,8 @@ How the engineering skills should consume this repo's domain documentation when 
 
 **This binds regardless of how the work started.** The skills below (`to-spec`, `to-tickets`, `tdd`,
 `improve-codebase-architecture`) already read `CONTEXT.md`/`docs/adr/` because their own instructions say so.
-But `docs/agents/flow-map.md` lets the user skip the flow entirely ("そのまま作って") and write code directly —
-and when that happens, none of those skills run, so nothing else prompts this read. `flow-map.md` carries a
+But `AGENTS.md` lets the user skip the flow entirely ("そのまま作って") and write code directly —
+and when that happens, none of those skills run, so nothing else prompts this read. `AGENTS.md` carries a
 rule pointing back here for exactly that case: before writing code outside the flow, read this page's
 "Before exploring, read these" section yourself. Skipping the flow must not also mean skipping this.
 

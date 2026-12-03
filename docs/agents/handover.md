@@ -2,11 +2,28 @@
 
 セッションをまたいで作業を再開するための記録。**新しいものを一番上に足す。**
 
-- 1件の区切りは行頭の `## `。書式は `docs/agents/flow-map.md` の「引き継ぎメモ」に従う。
+- 1件の区切りは行頭の `## `。書式は `.claude/rules/handover.md` に従う。
 - 保存の上限は `.claude/hooks/handover-trim.sh` が持つ。残した分は AGENTS.md の公式の読み込み（@）で毎回すべて読まれる。
 - 追記したら `sh .claude/hooks/handover-trim.sh` を実行して件数を整える。
 
 ---
+
+## 2026-12-03 AGENTS.md を公式の推奨どおりに書き直した
+
+**決めたこと**
+
+- AGENTS.md の一番上に目的を置き、公式の推奨（https://code.claude.com/docs/en/memory ・ https://code.claude.com/docs/en/best-practices）に沿って、確認のコマンド・決まり・進め方・説明の書き方・注意点だけに絞った（利用者の指示）
+- 進め方の早見表（flow-map.md）は廃止し、引き継ぎメモの書き方は、メモを触るときだけ読み込まれる `.claude/rules/handover.md` に移した
+- 避けると決めた呼び名を、Agent Tailor と agent-sprint の全ファイル・全履歴から消した（利用者の指示）
+
+**次にやること**
+
+- 利用者がスプリントエージェントの不満点を具体的に挙げたら、agent-sprint で直す
+
+**未解決の問題**
+
+- 過去の提出の記録（PR）が持つ古い版は GitHub の管理で、こちらからは消せない
+- projection-mapping#1 を本番に入れるかは、まだ利用者に決めてもらっていない
 
 ## 2026-12-02 120分で作るエージェントの置き場所を作った（rahiseko-alt/agent-sprint）
 
@@ -38,22 +55,4 @@
 **未解決の問題**
 
 - projection-mapping#1 を本番に入れるかは、まだ利用者に決めてもらっていない
-
-## 2026-11-26 プロジェクションマッピングのエージェントを作った（rahiseko-alt/projection-mapping）
-
-**決めたこと**
-
-- 利用者の個人制作「意思を持つ光」を rahiseko-alt/projection-mapping に作った（公開・利用者の指定）。Windows・CPU だけで動く。Ollama・クラウド GPU は使わない（クラウド GPU は手元で確実に動いてから上乗せを検討）
-- エージェントは Claude Agent SDK で3つ（展示中の頭脳・振り返り役・場面づくり役）。API の鍵ではなく、利用者の Claude Code のログインで動く
-- 音・背景の動画や画像・自動運転・周りの音への反応・スマホ参加・人の形・面の分割と黒塗りまで入れ、提出中（projection-mapping#1）
-
-**次にやること**
-
-- 続きは projection-mapping の会話で行う（その置き場所の引き継ぎメモに詳細）。利用者が帰宅後に Windows で `start.bat` から実機を試す
-- 振り返りを Google Drive に残すなら、置き場所のフォルダを利用者に確かめる
-
-**未解決の問題**
-
-- 個人で使う範囲でログインを使ってよいかの規約上の確証は無い
-- 作業フォルダ tailor/self-projection-mapping/ は手元にしか無い（.gitignore 済み）。仕様メモの要点は projection-mapping の README に入っている
 
