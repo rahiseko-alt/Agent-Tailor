@@ -1,0 +1,23 @@
+{
+  "name": "roster-cleaner",
+  "displayName": "名簿・表の整理",
+  "version": "1.0.0",
+  "description": "顧客名簿・取引先一覧・会員名簿などの表（CSV。Excel・Google スプレッドシートは CSV にしてから）の表記ゆれ（全角半角・空白・電話番号・郵便番号・社名の(株)・メール・住所・フリガナ）を整え、重複の候補を理由つきで探し、2つの表を突き合わせて「両方にある／Aだけ／Bだけ／値が違う」を出す。元のファイルは書きかえず、直したマスはすべて変更記録に残す。",
+  "author": {
+    "name": "rahiseko-alt",
+    "url": "https://github.com/rahiseko-alt"
+  },
+  "repository": "https://github.com/rahiseko-alt/agent-type-a",
+  "license": "MIT",
+  "keywords": [
+    "roster",
+    "csv",
+    "data-cleaning",
+    "deduplication",
+    "reconciliation",
+    "japanese",
+    "google-drive"
+  ],
+  "icon": "./assets/icon.svg",
+  "privacyPolicyUrl": "https://github.com/rahiseko-alt/agent-type-a/blob/main/stock/roster-cleaner/PRIVACY.md"
+}
