@@ -92,7 +92,7 @@ class EncodingTest(unittest.TestCase):
         self.assertIn(label_part, result.encoding)
 
     def test_bom_and_crlf(self):
-        self.check(("﻿" + self.text.replace("\n", "\r\n")).encode("utf-8"), "BOM")
+        self.check(("\ufeff" + self.text.replace("\n", "\r\n")).encode("utf-8"), "BOM")
 
     def test_shift_jis(self):
         self.check(self.text.encode("cp932"), "Shift_JIS")
@@ -129,6 +129,96 @@ class CaptionEdgeTest(unittest.TestCase):
         self.assertEqual(r.utterances[0].text, "議事録を作る")
 
 
+class ReviewRegressionTest(unittest.TestCase):
+    """2026-12-03 のレビューで見つかった不具合の再発を防ぐ。"""
+
+    def test_memo_with_arrow_is_plain_text(self):
+        text = "作業メモ\n手順を 3 --> 5 の順に入れ替える\n山田: 確認します\n"
+        r = pt.parse(text.encode("utf-8"), "memo.txt")
+        self.assertEqual(r.fmt, "txt")
+        self.assertEqual([u.text for u in r.utterances], ["作業メモ", "手順を 3 --> 5 の順に入れ替える", "確認します"])
+        self.assertEqual(r.warnings, [])
+
+    def test_real_timing_line_in_txt_is_subtitle(self):
+        r = pt.parse("1\n00:00:01,000 --> 00:00:02,000\n山田: はい\n".encode("utf-8"), "a.txt")
+        self.assertEqual(r.fmt, "srt")
+
+    def test_arrow_line_inside_subtitle_kept(self):
+        r = pt.parse("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n山田: 順番は\n3 --> 5 です\n".encode("utf-8"), "a.vtt")
+        self.assertEqual([u.text for u in r.utterances], ["順番は3 --> 5 です"])
+        self.assertTrue(any("そのまま本文として残しました" in w for w in r.warnings))
+
+    def test_merge_splits_after_60_seconds(self):
+        cues = "".join(f"00:00:{a:02d}.000 --> 00:{b // 60:02d}:{b % 60:02d}.000\n<v 山田>発言{a}</v>\n\n"
+                       for a, b in ((0, 30), (30, 50), (50, 70)))
+        u = pt.parse(("WEBVTT\n\n" + cues).encode("utf-8"), "a.vtt").utterances
+        self.assertEqual([(x.time, x.end, x.text) for x in u],
+                         [("00:00:00", "00:00:50", "発言0発言30"), ("00:00:50", "00:01:10", "発言50")])
+
+    def test_merge_splits_after_400_characters(self):
+        line = "あ" * 150
+        u = pt.parse(("山田: " + line + "\n" + line + "\n" + line + "\n").encode("utf-8"), "a.txt").utterances
+        self.assertEqual([(x.speaker, len(x.text)) for x in u], [("山田", 300), ("山田", 150)])
+
+    def test_long_memo_is_fast_and_keeps_everything(self):
+        import time
+        text = "山田: 始め\n" + "続きの行です\n" * 100000
+        started = time.time()
+        u = pt.parse(text.encode("utf-8"), "a.txt").utterances
+        self.assertLess(time.time() - started, 10)
+        self.assertEqual(sum(len(x.text) for x in u), len("始め") + len("続きの行です") * 100000)
+        self.assertTrue(all(x.speaker == "山田" for x in u))
+
+    def test_halfwidth_kana_shift_jis(self):
+        text = "ｶｲｷﾞﾉﾒﾓ ﾐﾂﾓﾘｼｮ ｦ ﾂｸﾙ\n"
+        r = pt.parse(text.encode("cp932"), "a.txt")
+        self.assertIn("Shift_JIS", r.encoding)
+        self.assertEqual(r.utterances[0].text, text.strip())
+
+    def test_utf16_without_bom(self):
+        r = pt.parse("山田: はい\n".encode("utf-16-le"), "a.txt")
+        self.assertEqual((r.utterances[0].speaker, r.utterances[0].text), ("山田", "はい"))
+
+
+class UnreadableFileTest(unittest.TestCase):
+    CASES = {
+        "a.mp3": (b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 64, "音声・動画"),
+        "b.mp3": (b"\xff\xfb\x90\x64" + b"\x00" * 64, "音声・動画"),
+        "c.wav": (b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64, "音声・動画"),
+        "d.avi": (b"RIFF\x24\x00\x00\x00AVI LIST" + b"\x00" * 64, "音声・動画"),
+        "e.ogg": (b"OggS\x00\x02" + b"\x00" * 64, "音声・動画"),
+        "f.flac": (b"fLaC\x00\x00\x00\x22" + b"\x00" * 64, "音声・動画"),
+        "g.mp4": (b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00" + b"\x00" * 64, "音声・動画"),
+        "h.m4a": (b"\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00" + b"\x00" * 64, "音声・動画"),
+        "i.webm": (b"\x1aE\xdf\xa3\x9fB\x86\x81" + b"\x00" * 64, "音声・動画"),
+        "j.png": (b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "画像"),
+        "k.jpg": (b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 64, "画像"),
+        "l.gif": (b"GIF89a\x01\x00" + b"\x00" * 64, "画像"),
+        "m.webp": (b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 64, "画像"),
+        "n.heic": (b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00" + b"\x00" * 64, "画像"),
+        "o.bin": (b"\x01\x02\x00\x00\x00\x07\x00\x00\x00\x00\x10\x00\x00\x01" * 10, "文字のファイルではない"),
+    }
+
+    def test_rejected_with_exit_1_and_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, (data, words) in self.CASES.items():
+                with self.subTest(name=name):
+                    path = Path(tmp) / name
+                    path.write_bytes(data)
+                    proc = run_cli(path)
+                    self.assertEqual(proc.returncode, 1)
+                    message = proc.stderr.decode("utf-8")
+                    self.assertIn(words, message)
+                    self.assertEqual(proc.stdout, b"")
+
+    def test_audio_message_guides_to_transcription(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "会議.m4a"
+            path.write_bytes(self.CASES["h.m4a"][0])
+            message = run_cli(path).stderr.decode("utf-8")
+            self.assertIn("音声・動画は読めません。Teams・Zoom・Meet で文字起こしを作ってから渡してください", message)
+
+
 class ZoomVttTest(unittest.TestCase):
     def test_colon_speakers(self):
         u = parse_file("zoom.vtt").utterances
@@ -153,17 +243,23 @@ class BrokenSrtTest(unittest.TestCase):
     def test_square_bracket_speakers_and_tags(self):
         self.assertEqual(self.u[0].speaker, "山田")
         self.assertEqual(self.u[0].text, "本日の議題は2つです。")
-        self.assertEqual(self.u[1].speaker, "佐藤")
-        self.assertNotIn("{", self.u[1].text)
-        self.assertNotIn("<i>", self.u[1].text)
+        sato = [x for x in self.u if x.speaker == "佐藤"]
+        self.assertTrue(sato)
+        for x in sato:
+            self.assertNotIn("{", x.text)
+            self.assertNotIn("<i>", x.text)
 
-    def test_broken_timestamp_keeps_text(self):
-        self.assertIn("時刻が壊れた行です。", self.u[1].text)
-        self.assertEqual(self.u[1].time, "00:00:04")  # 開始の時刻は読めた
-        self.assertTrue(any("6行目" in w and "時刻が読めません" in w for w in self.result.warnings))
+    def test_broken_timestamp_line_kept_whole_as_text(self):
+        # 時刻が読めない行は字幕の区切りにせず、そのまま本文として残す
+        self.assertEqual((self.u[1].time, self.u[1].speaker, self.u[1].text), (None, None, "00:00:04,500 --> 00:00:0X,000"))
+        self.assertEqual((self.u[2].time, self.u[2].speaker, self.u[2].text), (None, "佐藤", "時刻が壊れた行です。"))
+        warning = [w for w in self.result.warnings if w.startswith("6行目")]
+        self.assertEqual(len(warning), 1)
+        self.assertIn("そのまま本文として残しました", warning[0])
 
-    def test_missing_blank_line_and_multiline(self):
-        self.assertIn("字幕の位置の指定は消えます。二行目の本文も残ります。", self.u[1].text)
+    def test_untimed_text_not_merged_into_timed_cue(self):
+        self.assertEqual((self.u[3].time, self.u[3].speaker), ("00:00:09", "佐藤"))
+        self.assertEqual(self.u[3].text, "字幕の位置の指定は消えます。二行目の本文も残ります。")
 
     def test_cue_without_timing_kept(self):
         orphan = [x for x in self.u if x.text == "本文だけが残った字幕です。"]
@@ -176,7 +272,7 @@ class BrokenSrtTest(unittest.TestCase):
 
     def test_no_text_lost(self):
         joined = "".join(x.text for x in self.u)
-        for piece in ("本日の議題", "時刻が壊れた", "字幕の位置", "二行目", "本文だけ", "月末"):
+        for piece in ("本日の議題", "00:00:0X,000", "時刻が壊れた", "字幕の位置", "二行目", "本文だけ", "月末"):
             self.assertIn(piece, joined)
 
 

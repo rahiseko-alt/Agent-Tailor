@@ -106,9 +106,22 @@ def _add_months(day: dt.date, months: int) -> dt.date:
     return dt.date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
+_OPTIONS = {"past": False}  # normalize() の呼び出しの間だけ使う設定
+
+
 def _infer_year(month: int, day: int, base: dt.date, words: str) -> tuple:
-    """年の無い月日。会議の日より30日以上前になるなら翌年とみなす。"""
+    """年の無い月日。期限なら、基準の日より30日以上前になるとき翌年とみなす。
+    過去の日（--past、会議の日を今日から求めるとき）なら、基準の日より後にならない一番近い年にする。"""
     if not 1 <= month <= 12:
+        raise _Invalid(f"存在しない日付です（{words}）")
+    if _OPTIONS["past"]:
+        for year in (base.year, base.year - 1):
+            try:
+                candidate = dt.date(year, month, day)
+            except ValueError:
+                continue
+            if candidate <= base:
+                return candidate, "年は基準の日から補いました" + ("（前の年）" if year != base.year else "")
         raise _Invalid(f"存在しない日付です（{words}）")
     for year in (base.year, base.year + 1):
         try:
@@ -171,6 +184,33 @@ def _r_md(m, base, nxt):
     base = _need(base)
     day, note = _infer_year(int(m.group(1)), int(m.group(2)), base, m.group(0))
     return _with_weekday(day, m, (m.group(3), m.group(4)), note)
+
+
+_YEAR_WORD = {"今年": 0, "本年": 0, "来年": 1, "翌年": 1, "再来年": 2}
+
+
+def _r_year_word_md(m, base, nxt):
+    base = _need(base)
+    day = _date(base.year + _YEAR_WORD[m.group(1)], int(m.group(2)), int(m.group(3)), m.group(0))
+    return _with_weekday(day, m, (m.group(4), m.group(5)))
+
+
+def _r_year_month_part(m, base, nxt):
+    year, month, part = int(m.group(1)), int(m.group(2)), m.group(3) or ""
+    if not 1 <= month <= 12:
+        raise _Invalid(f"存在しない月です（{m.group(0)}）")
+    return _month_part(year, month, part, m.group(0))
+
+
+def _r_fiscal_year_number(m, base, nxt):
+    return dt.date(int(m.group(1)) + 1, 3, 31), "estimated", f"4月始まりの年度として、{m.group(1)}年度末を3月31日と推定", "date"
+
+
+def _r_year_number_end(m, base, nxt):
+    year = int(m.group(1))
+    if m.group(2) == "末":
+        return dt.date(year, 12, 31), "estimated", f"「{m.group(0)}」を12月31日として推定（仕事納めの日の場合あり）", "date"
+    return dt.date(year, 12, 31), "ok", "", "date"
 
 
 def _r_rel_month_day(m, base, nxt):
@@ -367,6 +407,11 @@ def _r_noon(m, base, nxt):
 RULES = [
     (re.compile(r"(令和|r|平成|h)(元|\d{1,2})[年./-](\d{1,2})[月./-](\d{1,2})日?" + _WD), _r_wareki),
     (re.compile(r"(?<!\d)(\d{4})[年/.-](\d{1,2})[月/.-](\d{1,2})日?" + _WD), _r_ymd),
+    (re.compile(r"(再来年|来年|翌年|今年|本年)の?(\d{1,2})月(\d{1,2})日" + _WD), _r_year_word_md),
+    (re.compile(r"(再来年|来年|翌年|今年|本年)の?(\d{1,2})/(\d{1,2})(?![\d/])日?" + _WD), _r_year_word_md),
+    (re.compile(r"(?<!\d)(\d{4})年度(?:末|内|中|いっぱい)?"), _r_fiscal_year_number),
+    (re.compile(r"(?<!\d)(\d{4})[年/.-](\d{1,2})月?の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?(?![\d/.日])"), _r_year_month_part),
+    (re.compile(r"(?<!\d)(\d{4})年(中|内|いっぱい|末)"), _r_year_number_end),
     (re.compile(r"(?<![\d/])(\d{1,2})月(\d{1,2})日" + _WD), _r_md),
     (re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})(?![\d/])日?" + _WD), _r_md),
     (re.compile(r"(今月|来月|翌月|再来月)の?(\d{1,2})日" + _WD), _r_rel_month_day),
@@ -386,7 +431,7 @@ RULES = [
     (re.compile(r"週明け"), _r_week_start),
     (re.compile(r"\(([月火水木金土日])\)|([月火水木金土日])曜"), _r_weekday),
     (re.compile(r"(再来月|今月|来月|翌月)の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?"), _r_rel_month_part),
-    (re.compile(r"(来年|翌年|再来年|今年)?(?<!\d)(\d{1,2})月(?!\d)の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?"), _r_month_number_part),
+    (re.compile(r"(来年|翌年|再来年|今年)?の?(?<!\d)(\d{1,2})月(?!\d)の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?"), _r_month_number_part),
     (re.compile(r"月末|末日|月内|月中|月いっぱい"), _r_month_end),
     (re.compile(r"月初め?|月頭"), _r_month_start),
     (re.compile(r"(来)?年度(?:内|末|中|いっぱい)|今年度(?:内|末|中|いっぱい)?"), _r_fiscal_end),
@@ -400,12 +445,27 @@ RULES = [
     (re.compile(r"正午"), _r_noon),
 ]
 
+# 繰り返しの予定。1つの期限ではないので、日付が出ても「推定」にする
+_RECURRING = re.compile(r"毎週|毎月|毎日|毎朝|毎晩|毎年|毎回|隔週|隔月|定期的|週\d回|月\d回")
+
+
 def _overlaps(span: tuple, taken: list) -> bool:
     return any(span[0] < end and start < span[1] for start, end in taken)
 
 
-def normalize(text: str, base: Optional[dt.date], next_meeting: Optional[dt.date] = None) -> dict:
-    """1つの期限の言い方を日付にする。戻り値は dict（input・date・weekday・time・status・label・needs_check・note・display）。"""
+def normalize(text: str, base: Optional[dt.date], next_meeting: Optional[dt.date] = None, past: bool = False) -> dict:
+    """1つの期限の言い方を日付にする。戻り値は dict（input・date・weekday・time・status・label・needs_check・note・display）。
+
+    past=True のときは、年の無い月日を基準の日より前の一番近い日にする（会議の日を今日から求めるとき）。
+    """
+    _OPTIONS["past"] = past
+    try:
+        return _normalize(text, base, next_meeting)
+    finally:
+        _OPTIONS["past"] = False
+
+
+def _normalize(text, base, next_meeting) -> dict:
     original = text if text is not None else ""
     s = prepare(original)
     result = {"input": original, "date": None, "weekday": None, "time": None,
@@ -443,6 +503,7 @@ def normalize(text: str, base: Optional[dt.date], next_meeting: Optional[dt.date
 
     if times:
         result["time"] = times[0]
+    recurring = _RECURRING.search(s)
     distinct = sorted({d[1] for d in dates})
     if len(distinct) > 1:
         listed = "、".join(f"{d.isoformat()}（{weekday_ja(d)}）" for d in distinct)
@@ -455,9 +516,16 @@ def normalize(text: str, base: Optional[dt.date], next_meeting: Optional[dt.date
         extra = [n for _, n in nodates if "至急" in n]
         result.update(date=day.isoformat(), weekday=weekday_ja(day), status=status,
                       note="、".join(x for x in [note] + extra if x))
-        if base is not None and day < base and status in ("ok", "estimated"):
+        if recurring:
+            if result["status"] == "ok":
+                result["status"] = "estimated"
+            result["note"] = f"繰り返しの予定（{recurring.group(0)}）なので、次の1回を日付にしました" + (f"（{result['note']}）" if result["note"] else "")
+        elif base is not None and day < base and status in ("ok", "estimated"):
             result["status"] = "past"
             result["note"] = "会議の日より前の日付です" + (f"（{result['note']}）" if result["note"] else "")
+        return _finish(result)
+    if recurring:
+        result.update(status="no_date", note=f"繰り返しの予定（{recurring.group(0)}）で、1つの期限ではありません")
         return _finish(result)
     if notes:
         result.update(status="unparsed", note="、".join(notes))
@@ -495,6 +563,8 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--base-date", type=iso_date, help="会議の日（例: 2026-12-03）。無いと、年のある日付しか日付にできない")
     ap.add_argument("--next-meeting", type=iso_date, help="次回の会議の日（「次回まで」を日付にする）")
     ap.add_argument("--input", help="期限を1行に1つ書いたファイル（- なら標準入力）")
+    ap.add_argument("--past", action="store_true",
+                    help="年の無い月日を、基準の日より前の一番近い日にする（会議の日を今日から求めるとき）")
     ap.add_argument("--to", choices=["jsonl", "text", "tsv"], default="jsonl", help="出力の形（既定: jsonl）")
     args = ap.parse_args(argv)
 
@@ -504,7 +574,7 @@ def main(argv: Optional[list] = None) -> int:
         items += [ln for ln in text.split("\n") if ln.strip()]
     if args.base_date is None:
         warn("会議の日（--base-date）が無いので、年まで書かれた日付だけを日付にします")
-    results = [normalize(x, args.base_date, args.next_meeting) for x in items]
+    results = [normalize(x, args.base_date, args.next_meeting, past=args.past) for x in items]
     for r in results:
         if args.to == "jsonl":
             print(json.dumps(r, ensure_ascii=False))

@@ -25,7 +25,9 @@ from typing import Optional
 
 sys.dont_write_bytecode = True  # プラグインのフォルダに __pycache__ を作らない
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import EXIT_OK, JpArgumentParser, check_writable, die, iso_date, read_text, setup_stdio, write_text  # noqa: E402
+from _common import (  # noqa: E402
+    EXIT_OK, JpArgumentParser, check_writable, die, get_field, has_field, iso_date, read_text, setup_stdio, write_text,
+)
 from normalize_deadline import normalize  # noqa: E402
 
 COLUMNS = ["No", "宿題", "担当", "期限", "曜日", "期限（元の言い方）", "要確認", "確認すること", "議題", "出典", "備考"]
@@ -63,12 +65,11 @@ def load_json(path: str) -> object:
 
 def extract_tasks(data: object) -> list:
     if isinstance(data, dict):
-        for key in ("tasks", "宿題", "action_items"):
-            if key in data:
-                data = data[key]
-                break
-        else:
+        if not has_field(data, "tasks"):
             die("宿題の一覧が見つかりません。[...] か {\"tasks\": [...]} の形にしてください")
+        data = get_field(data, "tasks", [])  # "tasks": null や空は「宿題なし」
+    if data is None:
+        data = []
     if not isinstance(data, list):
         die("宿題は一覧（[...]）で渡してください")
     tasks = []
@@ -136,18 +137,18 @@ def write_csv(path: str, rows: list, overwrite: bool = False) -> None:
     if path == "-":
         write_text("-", text)
     else:
-        write_text(path, "﻿" + text, overwrite=overwrite)
+        write_text(path, "\ufeff" + text, overwrite=overwrite)
 
 
 def dates_from_minutes(data: object) -> tuple:
     """議事録の JSON から、会議の日と次回の日を取り出す（年まで書かれているものだけ）。"""
     base = nxt = None
     if isinstance(data, dict):
-        r = normalize(str(data.get("date") or ""), None)
+        r = normalize(str(get_field(data, "date") or ""), None)
         if r["date"]:
             base = dt.date.fromisoformat(r["date"])
-        nm = data.get("next_meeting")
-        nm_date = nm.get("date") if isinstance(nm, dict) else nm
+        nm = get_field(data, "next_meeting")
+        nm_date = get_field(nm, "date") if isinstance(nm, dict) else nm
         r = normalize(str(nm_date or ""), base)
         if r["date"] and r["status"] == "ok":
             nxt = dt.date.fromisoformat(r["date"])

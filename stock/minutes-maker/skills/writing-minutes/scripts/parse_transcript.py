@@ -33,7 +33,7 @@ sys.dont_write_bytecode = True  # プラグインのフォルダに __pycache__ 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import (  # noqa: E402
     EXIT_OK, JpArgumentParser, check_writable, decode_bytes, die, normalize_newlines,
-    read_bytes, setup_stdio, warn, write_text,
+    read_bytes, setup_stdio, utf16_without_bom, warn, write_text,
 )
 
 
@@ -83,16 +83,13 @@ def format_seconds(seconds: Optional[float]) -> Optional[str]:
     return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
-# 字幕の時刻の行。「開始 --> 終了 位置の指定」。時刻が壊れていても「-->」があれば時刻の行とみなし、本文と混ぜない
-_TIMING = re.compile(r"^\s*(?P<start>\S*?)\s*-->\s*(?P<end>\S*)(?P<settings>\s.*)?$")
-_TIMING_SHORT_ARROW = re.compile(r"^\s*(?P<start>[0-9:.,]+)\s*->\s*(?P<end>[0-9:.,]+)(?P<settings>\s.*)?$")
+# 字幕の時刻の行。「開始 --> 終了 位置の指定」。開始と終了の両方が時刻として読めるときだけ時刻の行とみなす。
+# 読めない行（「3 --> 5 の順に入れ替える」や壊れた時刻）は、その行をそのまま本文として残す
+_TIMING = re.compile(r"^\s*(?P<start>[0-9:.,]+)\s*-{1,2}>\s*(?P<end>[0-9:.,]+)(?P<settings>\s.*)?$")
 
 
 def _match_timing(line: str):
     m = _TIMING.match(line)
-    if m and (re.match(r"\s*[0-9]", line) or re.match(r"\s*-->\s*[0-9]", line)):
-        return m
-    m = _TIMING_SHORT_ARROW.match(line)
     if m and parse_timestamp(m.group("start")) is not None and parse_timestamp(m.group("end")) is not None:
         return m
     return None
@@ -188,24 +185,31 @@ def split_speaker(line: str, rules: SpeakerRules) -> tuple:
 
 # ---------------------------------------------------------------- 文字の後始末
 
-_CJK = re.compile(r"[　-ヿ㐀-䶿一-鿿豈-﫿＀-￯]")
+_CJK = re.compile(r"[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def join_parts(parts: list) -> str:
+    """続けての発言をつなぐ。日本語の境目は空白なし、英数字どうしは空白1つ。最後に1回だけつなぐので長くても速い。"""
+    out: list = []
+    prev = ""
+    for part in parts:
+        if not part:
+            continue
+        if out and not (_CJK.match(prev[-1]) or _CJK.match(part[0])):
+            out.append(" ")
+        out.append(part)
+        prev = part
+    return "".join(out)
 
 
 def smart_join(left: str, right: str) -> str:
-    """続けての発言をつなぐ。日本語どうしは空白なし、英数字どうしは空白1つ。"""
-    if not left:
-        return right
-    if not right:
-        return left
-    if _CJK.match(left[-1]) or _CJK.match(right[0]):
-        return left + right
-    return left + " " + right
+    return join_parts([left, right])
 
 
 _RUBY_TEXT = re.compile(r"<rt>.*?</rt>|<rp>.*?</rp>", re.S)
 _TAG = re.compile(r"<[^>\n]*>")
 _ASS = re.compile(r"\{\\[^}]*\}")
-_SPACES = re.compile(r"[ \t 　]+")
+_SPACES = re.compile(r"[ \t\u00a0\u3000]+")
 
 
 def clean_caption_text(text: str) -> str:
@@ -213,7 +217,7 @@ def clean_caption_text(text: str) -> str:
     text = _TAG.sub("", text)
     text = _ASS.sub("", text)
     text = html.unescape(text)
-    text = text.replace("‎", "").replace("‏", "")
+    text = text.replace("\u200e", "").replace("\u200f", "")
     return _SPACES.sub(" ", text).strip()
 
 
@@ -252,24 +256,22 @@ def split_cue(cue_lines: list, rules: SpeakerRules) -> list:
             segments.append((speaker, current))
         out = []
         for speaker, lines in segments:
-            text = ""
-            for line in lines:
-                text = smart_join(text, clean_caption_text(line))
+            text = join_parts([clean_caption_text(line) for line in lines])
             if text:
                 out.append((speaker, text))
         return out
 
-    out = []
+    pieces: list = []  # [話者, [本文の断片]]
     for line in cue_lines:
         cleaned = clean_caption_text(line)
         if not cleaned:
             continue
         speaker, text = split_speaker(cleaned, rules)
-        if speaker is not None or not out:
-            out.append([speaker, text])
+        if speaker is not None or not pieces:
+            pieces.append([speaker, [text]])
         else:
-            out[-1][1] = smart_join(out[-1][1], text)
-    return [(s, t) for s, t in out if t]
+            pieces[-1][1].append(text)
+    return [(s, t) for s, t in ((s, join_parts(p)) for s, p in pieces) if t]
 
 
 def parse_captions(text: str, fmt: str, rules: SpeakerRules, result: Result) -> None:
@@ -295,11 +297,12 @@ def parse_captions(text: str, fmt: str, rules: SpeakerRules, result: Result) -> 
     def start_cue(idx: int) -> None:
         nonlocal cue
         m = _match_timing(lines[idx])
-        start = parse_timestamp(m.group("start")) if m else None
-        end = parse_timestamp(m.group("end")) if m else None
-        if start is None or end is None:
-            result.warnings.append(f"{idx + 1}行目: 時刻が読めません（{lines[idx].strip()}）。本文は残しました")
-        cue = (idx + 1, start, end, [])
+        cue = (idx + 1, parse_timestamp(m.group("start")), parse_timestamp(m.group("end")), [])
+
+    def warn_arrow(idx: int) -> None:
+        if "->" in lines[idx]:
+            result.warnings.append(f"{idx + 1}行目: 時刻が読めない行があります（{lines[idx].strip()}）。"
+                                   "字幕の区切りとはみなさず、この行をそのまま本文として残しました")
 
     while i < n:
         line = lines[i]
@@ -328,12 +331,15 @@ def parse_captions(text: str, fmt: str, rules: SpeakerRules, result: Result) -> 
                 state = "cue"
             elif next_is_timing(i) and _CUE_ID.match(stripped):
                 pass  # 字幕の番号や名札（Teams の長い番号など）は捨てる
-            elif stripped.isdigit():
-                result.warnings.append(f"{i + 1}行目: 番号 {stripped} の後に時刻の行がありません。本文は時刻なしで残しました")
+            elif stripped.isdigit() and i + 1 < n and lines[i + 1].strip():
+                # 字幕の番号の後に時刻の行が無い。番号は字幕の区切りなので捨て、続く本文は時刻なしで残す
+                result.warnings.append(f"{i + 1}行目: 番号 {stripped} の後に時刻の行がありません。続く本文は時刻なしで残しました")
                 cue = (i + 2, None, None, [])
                 state = "cue"
             else:
-                result.warnings.append(f"{i + 1}行目: 時刻の無い字幕があります。本文は時刻なしで残しました")
+                warn_arrow(i)
+                if "->" not in line:
+                    result.warnings.append(f"{i + 1}行目: 時刻の無い字幕があります。本文は時刻なしで残しました")
                 cue = (i + 1, None, None, [line])
                 state = "cue"
             i += 1
@@ -346,6 +352,7 @@ def parse_captions(text: str, fmt: str, rules: SpeakerRules, result: Result) -> 
             close()
             state = "between"
         else:
+            warn_arrow(i)
             cue[3].append(line)
         i += 1
     close()
@@ -414,9 +421,8 @@ def parse_plain(text: str, rules: SpeakerRules, result: Result) -> None:
         if speaker is None and header_speaker is not None:
             speaker = header_speaker
         if speaker is None and prev is not None and prev.speaker is not None and not has_own_time and not _structured(body):
-            # 空行なしで続く行は、直前の人の発言の続き（「決定: …」や箇条書きは続きにしない）
-            prev.text = smart_join(prev.text, body)
-            continue
+            # 空行なしで続く行は、直前の人の発言の続き（「決定: …」や箇条書きは続きにしない）。後でまとめる
+            speaker, time = prev.speaker, prev.time
         utter = Utterance(time, None, speaker, body, idx)
         result.utterances.append(utter)
         prev = utter
@@ -458,14 +464,39 @@ def docx_to_text(data: bytes) -> str:
 
 # ---------------------------------------------------------------- 形式の判定とまとめ
 
+AUDIO_VIDEO = "音声・動画は読めません。Teams・Zoom・Meet で文字起こしを作ってから渡してください"
+IMAGE = ("画像は読めません。メモの写真なら、会話に画像をそのまま貼れば Claude が文字を書き起こせます。"
+         "書き起こした文字か、文字起こしのファイルを渡してください")
+BINARY = "文字のファイルではないため読めません。文字起こしの .txt・.vtt・.srt・.docx か、貼り付けた文字を渡してください"
+_IMAGE_BRANDS = (b"heic", b"heix", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis")
+
+
+def reject_unreadable(data: bytes) -> None:
+    """音声・動画・画像・PDF・古い Office など、文字でないファイルなら日本語の理由を出して止まる。"""
+    head = data[:16]
+    if head.startswith(b"%PDF"):
+        die("PDF は直接読めません。PDF を開いて文字をコピーし、貼り付けてください")
+    if head.startswith(b"\xd0\xcf\x11\xe0"):
+        die("古い Word（.doc）や Excel の形式は直接読めません。.docx か .txt で保存し直してください")
+    if head.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*")):
+        die(IMAGE)
+    if head.startswith(b"RIFF"):
+        die(IMAGE if head[8:12] == b"WEBP" else AUDIO_VIDEO)
+    if head[4:8] == b"ftyp":
+        die(IMAGE if head[8:12] in _IMAGE_BRANDS else AUDIO_VIDEO)
+    if head.startswith((b"ID3", b"OggS", b"fLaC", b"\x1aE\xdf\xa3", b"#!AMR", b"FORM", b"\x30\x26\xb2\x75")):
+        die(AUDIO_VIDEO)
+    if len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0 and head[1] not in (0xFE, 0xFF):
+        die(AUDIO_VIDEO)  # MP3・AAC のフレームの頭
+    if b"\x00" in data[:4096] and not head.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
+        if utf16_without_bom(data) is None:
+            die(BINARY)  # UTF-16（BOM なし）の並び方でない NUL は、文字のファイルではない
+
+
 def detect_format(path: str, data: bytes, text: Optional[str]) -> str:
     ext = os.path.splitext(path)[1].lower() if path != "-" else ""
     if data.startswith(b"PK\x03\x04") or ext == ".docx":
         return "docx"
-    if data.startswith(b"%PDF"):
-        die("PDF は直接読めません。PDF を開いて文字をコピーし、貼り付けてください")
-    if data.startswith(b"\xd0\xcf\x11\xe0"):
-        die("古い Word（.doc）や Excel の形式は直接読めません。.docx か .txt で保存し直してください")
     head = [ln.strip() for ln in (text or "").split("\n") if ln.strip()][:80]
     if head and head[0].startswith("WEBVTT"):
         return "vtt"
@@ -480,27 +511,35 @@ def detect_format(path: str, data: bytes, text: Optional[str]) -> str:
     return "txt"
 
 
-MERGE_GAP_SECONDS = 120
+MERGE_MAX_SECONDS = 60   # 1つにまとめた発言の長さの上限（始まりから終わりまで）
+MERGE_MAX_CHARS = 400    # 1つにまとめた発言の文字数の上限
 
 
 def merge_same_speaker(utterances: list) -> list:
-    """同じ人の続けての発言を1つにする。間が2分を超えて空いたときは分けたままにする。"""
+    """同じ人の続けての発言を1つにする。
+
+    まとめると60秒か400文字を超えるときは、そこで分ける（時刻を手がかりに元の発言をたどれるように）。
+    """
     merged: list = []
-    last_seen = None  # まとめた中で最後の発言の終わり（無ければ始まり）の秒
+    parts: list = []
+    length = 0
     for u in utterances:
         last = merged[-1] if merged else None
-        start = parse_timestamp(u.time) if u.time else None
-        if (last is not None and u.speaker is not None and u.speaker == last.speaker
-                and not (start is not None and last_seen is not None and start - last_seen > MERGE_GAP_SECONDS)):
-            last.text = smart_join(last.text, u.text)
-            last.end = u.end or last.end
-            if last.time is None:
-                last.time = u.time
-        else:
-            merged.append(Utterance(u.time, u.end, u.speaker, u.text, u.line))
-        seen = u.end or u.time
-        if seen:
-            last_seen = parse_timestamp(seen)
+        # 時刻のある発言と無い発言はまとめない（時刻を取り違えないように）
+        if last is not None and u.speaker is not None and u.speaker == last.speaker and (last.time is None) == (u.time is None):
+            first = parse_timestamp(last.time) if last.time else None
+            upto = parse_timestamp(u.end or u.time) if (u.end or u.time) else None
+            short_enough = first is None or upto is None or upto - first <= MERGE_MAX_SECONDS
+            if short_enough and length + len(u.text) <= MERGE_MAX_CHARS:
+                parts[-1].append(u.text)
+                length += len(u.text)
+                last.end = u.end or last.end
+                continue
+        merged.append(Utterance(u.time, u.end, u.speaker, u.text, u.line))
+        parts.append([u.text])
+        length = len(u.text)
+    for utter, pieces in zip(merged, parts):
+        utter.text = join_parts(pieces)
     return merged
 
 
@@ -509,6 +548,8 @@ def parse(data: bytes, path: str = "-", fmt: str = "auto", encoding: str = "auto
     """バイト列を読み取って Result を返す。テストや他のスクリプトからも使う。"""
     rules = rules or SpeakerRules()
     result = Result()
+    if not data.startswith(b"PK\x03\x04"):
+        reject_unreadable(data)
     if fmt == "docx" or (fmt == "auto" and detect_format(path, data, None) == "docx"):
         text = normalize_newlines(docx_to_text(data))
         result.fmt, result.encoding = "docx", "Word（.docx）"
@@ -519,8 +560,8 @@ def parse(data: bytes, path: str = "-", fmt: str = "auto", encoding: str = "auto
         except ValueError as exc:
             die(str(exc))
         text = normalize_newlines(text)
-        if "�" in text and "置き換え" in result.encoding:
-            result.warnings.append("文字コードが判定できず、読めない文字を「�」に置き換えました。--encoding cp932 などを試してください")
+        if "\ufffd" in text and "置き換え" in result.encoding:
+            result.warnings.append("文字コードが判定できず、読めない文字を「\ufffd」に置き換えました。--encoding cp932 などを試してください")
         result.fmt = detect_format(path, data, text) if fmt == "auto" else fmt
         if result.fmt in ("vtt", "srt"):
             parse_captions(text, result.fmt, rules, result)

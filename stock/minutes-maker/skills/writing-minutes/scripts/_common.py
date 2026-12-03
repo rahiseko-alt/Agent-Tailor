@@ -12,7 +12,7 @@ import os
 import re
 import sys
 import tempfile
-from typing import NoReturn
+from typing import NoReturn, Optional
 
 # 終了コード（全スクリプトで共通）
 EXIT_OK = 0
@@ -88,8 +88,30 @@ def _halfwidth_kana_ratio(text: str) -> float:
     non_ascii = [c for c in text if ord(c) > 0x7F]
     if not non_ascii:
         return 0.0
-    kana = sum(1 for c in non_ascii if "｡" <= c <= "ﾟ")
+    kana = sum(1 for c in non_ascii if "\uff61" <= c <= "\uff9f")
     return kana / len(non_ascii)
+
+
+def utf16_without_bom(data: bytes) -> Optional[str]:
+    """BOM の無い UTF-16 らしければ、その文字コードの名前を返す（NUL が1つおきに並ぶ）。"""
+    sample = data[:4096]
+    if len(sample) < 4 or b"\x00" not in sample:
+        return None
+    even, odd = sample[0::2].count(0), sample[1::2].count(0)
+    half = len(sample) / 2
+    if odd >= half * 0.1 and even <= half * 0.01:
+        return "utf-16-le"
+    if even >= half * 0.1 and odd <= half * 0.01:
+        return "utf-16-be"
+    return None
+
+
+def _kana_ratio(text: str) -> float:
+    """ひらがな・全角カタカナの割合（全角の文字の中で）。日本語の文章ならふつう 1 割を超える。"""
+    wide = [c for c in text if ord(c) > 0x7F and not ("\uff61" <= c <= "\uff9f")]
+    if not wide:
+        return 0.0
+    return sum(1 for c in wide if "\u3040" <= c <= "\u30ff") / len(wide)
 
 
 def decode_bytes(data: bytes, encoding: str = "auto") -> tuple[str, str]:
@@ -120,25 +142,25 @@ def decode_bytes(data: bytes, encoding: str = "auto") -> tuple[str, str]:
                 return data.decode(codec), label
             except UnicodeDecodeError:
                 break
+    codec = utf16_without_bom(data)
+    if codec:
+        try:
+            return data.decode(codec), "UTF-16"
+        except UnicodeDecodeError:
+            pass
     try:
         return data.decode("utf-8"), "UTF-8"
     except UnicodeDecodeError:
         pass
-    if len(data) >= 4:
-        even_nul = data[0::2].count(0)
-        odd_nul = data[1::2].count(0)
-        half = len(data) / 2
-        for nul, codec in ((odd_nul, "utf-16-le"), (even_nul, "utf-16-be")):
-            if nul > half * 0.3:
-                try:
-                    return data.decode(codec), "UTF-16"
-                except UnicodeDecodeError:
-                    pass
     try:
         text = data.decode("cp932")
         if _halfwidth_kana_ratio(text) > 0.3:
+            # 半角カナが多いときは EUC-JP の取り違えかもしれない。ただし EUC-JP として読んだ結果に
+            # ひらがな・カタカナがほとんど無ければ、半角カナだけの Shift_JIS とみなす（社内の古い書類に多い）
             try:
-                return data.decode("euc_jp"), "EUC-JP"
+                euc = data.decode("euc_jp")
+                if _kana_ratio(euc) >= 0.1:
+                    return euc, "EUC-JP"
             except UnicodeDecodeError:
                 pass
         return text, "Shift_JIS（cp932）"
@@ -148,7 +170,7 @@ def decode_bytes(data: bytes, encoding: str = "auto") -> tuple[str, str]:
         return data.decode("euc_jp"), "EUC-JP"
     except UnicodeDecodeError:
         pass
-    return data.decode("utf-8", errors="replace"), "UTF-8（読めない文字を「�」に置き換え）"
+    return data.decode("utf-8", errors="replace"), "UTF-8（読めない文字を「\ufffd」に置き換え）"
 
 
 def read_bytes(path: str) -> bytes:
@@ -168,7 +190,7 @@ def read_bytes(path: str) -> bytes:
 
 def normalize_newlines(text: str) -> str:
     """CRLF・CR を LF にそろえ、BOM の文字を取り除く。"""
-    return text.replace("\r\n", "\n").replace("\r", "\n").replace("﻿", "")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufeff", "")
 
 
 def read_text(path: str, encoding: str = "auto") -> tuple[str, str]:
@@ -206,10 +228,17 @@ def write_text(path: str, text: str, overwrite: bool = False, encoding: str = "u
     folder = os.path.dirname(os.path.abspath(path))
     try:
         os.makedirs(folder, exist_ok=True)
+        if os.path.exists(path):
+            mode = os.stat(path).st_mode & 0o777  # 置き換えるときは元の権限のまま
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            mode = 0o666 & ~umask  # ふつうのファイルと同じ権限（多くは 0644）
         fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
         try:
             with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
                 fh.write(text)
+            os.chmod(tmp, mode)
             os.replace(tmp, path)
         except BaseException:
             if os.path.exists(tmp):
@@ -217,3 +246,43 @@ def write_text(path: str, text: str, overwrite: bool = False, encoding: str = "u
             raise
     except OSError as exc:
         die(f"書き出せませんでした: {path}（{exc.strerror}）")
+
+
+# ---------------------------------------------------------------- 日本語の項目名
+
+# 議事録の JSON の項目名。英語の名前のほかに、references/minutes-json.md に書いた日本語の名前も読む
+FIELD_NAMES = {
+    "title": ("title", "会議名", "件名"),
+    "date": ("date", "日付", "会議の日", "開催日"),
+    "time": ("time", "時刻", "時間"),
+    "place": ("place", "場所", "会場"),
+    "participants": ("participants", "参加者", "出席者"),
+    "absent": ("absent", "欠席者"),
+    "recorder": ("recorder", "記録者", "書記"),
+    "source": ("source", "元の資料", "出典"),
+    "agenda": ("agenda", "議題"),
+    "points": ("points", "要点"),
+    "decisions": ("decisions", "決定事項"),
+    "tasks": ("tasks", "宿題", "action_items"),
+    "pending": ("pending", "保留事項"),
+    "next_meeting": ("next_meeting", "次回予定", "次回"),
+    "unclear": ("unclear", "要確認"),
+    "text": ("text", "内容"),
+    "topic": ("topic", "議題"),
+    "note": ("note", "メモ", "備考"),
+}
+
+
+def get_field(data: object, name: str, default: object = None) -> object:
+    """英語か日本語の項目名で値を取り出す（None と空は「無い」とみなし、次の名前を見る）。"""
+    if not isinstance(data, dict):
+        return default
+    for key in FIELD_NAMES.get(name, (name,)):
+        value = data.get(key)
+        if value is not None and value != "" and value != []:
+            return value
+    return default
+
+
+def has_field(data: object, name: str) -> bool:
+    return isinstance(data, dict) and any(key in data for key in FIELD_NAMES.get(name, (name,)))

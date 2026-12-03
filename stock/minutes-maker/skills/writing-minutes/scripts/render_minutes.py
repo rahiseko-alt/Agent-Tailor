@@ -21,7 +21,9 @@ from typing import Optional
 
 sys.dont_write_bytecode = True  # プラグインのフォルダに __pycache__ を作らない
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import EXIT_OK, JpArgumentParser, check_writable, die, iso_date, read_text, setup_stdio, write_text  # noqa: E402
+from _common import (  # noqa: E402
+    EXIT_OK, JpArgumentParser, check_writable, die, get_field, has_field, iso_date, read_text, setup_stdio, write_text,
+)
 from normalize_deadline import normalize  # noqa: E402
 from tasks_to_csv import build_rows, dates_from_minutes, extract_tasks, load_json, rows_to_csv  # noqa: E402
 
@@ -29,12 +31,22 @@ UNSURE = "【要確認】"
 _HONORIFICS = re.compile(r"(さん|様|さま|氏|君|くん|ちゃん|部長|課長|係長|社長|主任|先生)$")
 
 
+_OWNER_CHECK = ("担当が決まっていません", "担当「")
+
+
 def _text(value: object) -> str:
+    """値を1行の文字にする。改行は「 / 」に替える（本文の改行で Markdown の見出しや表が崩れないように）。
+
+    参加者などを {"社内": [...], "社外": [...]} の形で渡されたら「社内: A、B / 社外: C」にする。
+    """
     if value is None:
         return ""
     if isinstance(value, list):
-        return "、".join(_text(v) for v in value if _text(v))
-    return str(value).strip()
+        return "、".join(t for t in (_text(v) for v in value) if t)
+    if isinstance(value, dict):
+        return " / ".join(f"{_text(k)}: {_text(v)}" for k, v in value.items() if _text(v))
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n").strip()
+    return re.sub(r"\s*\n\s*", " / ", text)
 
 
 def _list(value: object) -> list:
@@ -53,9 +65,9 @@ def _item_text(item: object, topic: str = "") -> str:
     """決定事項・保留事項・要点は、文字か {"text": ..., "topic": ..., "source": ...}。topic は議題の中で書かれたときの議題名。"""
     source = ""
     if isinstance(item, dict):
-        text = _text(item.get("text") or item.get("内容"))
-        topic = _text(item.get("topic") or item.get("議題")) or topic
-        source = _text(item.get("source") or item.get("出典"))
+        text = _text(get_field(item, "text"))
+        topic = _text(get_field(item, "topic")) or topic
+        source = _text(get_field(item, "source"))
     else:
         text = _text(item)
     extra = [x for x in ((f"議題: {topic}" if topic else ""), source) if x]
@@ -81,10 +93,10 @@ def due_cell(row: dict) -> str:
 def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: Optional[dt.date]) -> tuple:
     """Markdown の本文と、要確認の一覧を返す。"""
     unsure: list = []
-    title = _text(data.get("title"))
+    title = _text(get_field(data, "title"))
     if not title:
         unsure.append("会議名が分かりません")
-    date_raw = _text(data.get("date"))
+    date_raw = _text(get_field(data, "date"))
     if base:
         when = f"{base.isoformat()}（{'月火水木金土日'[base.weekday()]}）"
     elif date_raw:
@@ -93,22 +105,22 @@ def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: O
     else:
         when = UNSURE
         unsure.append("会議の日付が分かりません（期限を日付に直せません）")
-    if _text(data.get("time")):
-        when += f" {_text(data.get('time'))}"
-    participants = _text(data.get("participants"))
+    if _text(get_field(data, "time")):
+        when += f" {_text(get_field(data, 'time'))}"
+    participants = _text(get_field(data, "participants"))
     if not participants:
         unsure.append("参加者が分かりません")
 
-    out = [f"# {title or UNSURE + '会議名'} 議事録", "", "| 項目 | 内容 |", "| --- | --- |",
+    out = [f"# {_cell(title) or UNSURE + '会議名'} 議事録", "", "| 項目 | 内容 |", "| --- | --- |",
            f"| 会議名 | {_cell(title or UNSURE)} |", f"| 日時 | {_cell(when)} |"]
-    if _text(data.get("place")):
-        out.append(f"| 場所 | {_cell(_text(data.get('place')))} |")
+    if _text(get_field(data, "place")):
+        out.append(f"| 場所 | {_cell(_text(get_field(data, 'place')))} |")
     out.append(f"| 参加者 | {_cell(participants or UNSURE)} |")
     for key, label in (("absent", "欠席者"), ("recorder", "記録者"), ("source", "元の資料")):
-        if _text(data.get(key)):
-            out.append(f"| {label} | {_cell(_text(data.get(key)))} |")
+        if _text(get_field(data, key)):
+            out.append(f"| {label} | {_cell(_text(get_field(data, key)))} |")
 
-    agenda = _list(data.get("agenda"))
+    agenda = _list(get_field(data, "agenda"))
     decisions, pending = [], []
     out += ["", "## 議題ごとの要点", ""]
     if not agenda:
@@ -117,17 +129,17 @@ def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: O
     for number, item in enumerate(agenda, start=1):
         if not isinstance(item, dict):
             item = {"title": _text(item)}
-        topic = _text(item.get("title") or item.get("議題")) or f"{UNSURE}議題名"
+        topic = _text(get_field(item, "title") or get_field(item, "topic") or item.get("議題名")) or f"{UNSURE}議題名"
         out += [f"### {number}. {topic}", ""]
-        points = _list(item.get("points") or item.get("要点"))
+        points = _list(get_field(item, "points"))
         out += [f"- {_item_text(p)}" for p in points] or ["- （要点の記録なし）"]
         out.append("")
-        decisions += [_item_text(d, topic) for d in _list(item.get("decisions") or item.get("決定事項"))]
-        pending += [_item_text(p, topic) for p in _list(item.get("pending") or item.get("保留事項"))]
+        decisions += [_item_text(d, topic) for d in _list(get_field(item, "decisions"))]
+        pending += [_item_text(p, topic) for p in _list(get_field(item, "pending"))]
     if out[-1] == "":
         out.pop()
-    decisions += [_item_text(d) for d in _list(data.get("decisions") or data.get("決定事項"))]
-    pending += [_item_text(p) for p in _list(data.get("pending") or data.get("保留事項"))]
+    decisions += [_item_text(d) for d in _list(get_field(data, "decisions"))]
+    pending += [_item_text(p) for p in _list(get_field(data, "pending"))]
 
     out += ["", "## 決定事項", ""]
     out += [f"{i}. {d}" for i, d in enumerate(decisions, start=1)] or ["- なし（決まったことは読み取れませんでした）"]
@@ -136,7 +148,8 @@ def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: O
     if rows:
         out += ["| No | 宿題 | 担当 | 期限 | 出典・備考 |", "| --- | --- | --- | --- | --- |"]
         for r in rows:
-            owner = r["owner"] if r["owner"] and "担当が決まっていません" not in r["checks"] else f"{UNSURE}{r['owner']}"
+            unsure_owner = not r["owner"] or any(c.startswith(_OWNER_CHECK) for c in r["checks"])
+            owner = f"{UNSURE}{r['owner']}" if unsure_owner else r["owner"]
             memo = "・".join(x for x in (r["source"], r["note"]) if x)
             out.append(f"| {r['no']} | {_cell(r['task'] or UNSURE)} | {_cell(owner)} | {_cell(due_cell(r))} | {_cell(memo)} |")
             if r["checks"]:
@@ -148,27 +161,28 @@ def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: O
     out += [f"- {p}" for p in pending] or ["- なし"]
 
     out += ["", "## 次回予定", ""]
-    nm = data.get("next_meeting")
+    nm = get_field(data, "next_meeting")
     if isinstance(nm, dict) and any(_text(v) for v in nm.values()):
-        raw = _text(nm.get("date"))
+        raw = _text(get_field(nm, "date"))
         if raw:
             r = normalize(raw, base)
             shown = r["display"] if r["status"] == "ok" else f"{UNSURE}{raw}" + (f"（{r['note']}）" if r["note"] else "")
             if r["status"] != "ok":
                 unsure.append(f"次回の日付「{raw}」: {r['label']}")
-            out.append(f"- 日時: {shown}" + (f" {_text(nm.get('time'))}" if _text(nm.get("time")) else ""))
-        elif _text(nm.get("time")):
-            out.append(f"- 日時: {UNSURE}（時刻 {_text(nm.get('time'))}）")
+            time = _text(get_field(nm, "time"))
+            out.append(f"- 日時: {shown}" + (f" {time}" if time else ""))
+        elif _text(get_field(nm, "time")):
+            out.append(f"- 日時: {UNSURE}（時刻 {_text(get_field(nm, 'time'))}）")
         for key, label in (("place", "場所"), ("agenda", "議題"), ("note", "メモ")):
-            if _text(nm.get(key)):
-                out.append(f"- {label}: {_text(nm.get(key))}")
+            if _text(get_field(nm, key)):
+                out.append(f"- {label}: {_text(get_field(nm, key))}")
     elif _text(nm):
         r = normalize(_text(nm), base)
         out.append(f"- 日時: {r['display'] if r['status'] == 'ok' else UNSURE + _text(nm)}")
     else:
         out.append("- 決まっていません")
 
-    unsure += [_text(u) for u in _list(data.get("unclear") or data.get("要確認"))]
+    unsure += [_text(u) for u in _list(get_field(data, "unclear"))]
     out += ["", "## 要確認", ""]
     out += [f"- {u}" for u in unsure] or ["- なし"]
     out += ["", "---", "", "この議事録は文字起こし・メモから作った下書きです。配る前に、名前・数字・期限を確かめてください。", ""]
@@ -181,7 +195,11 @@ def _bare(name: str) -> str:
 
 
 def check_against_transcript(data: dict, rows: list, path: str) -> list:
-    """宿題の担当が文字起こしに出てくるか、話者が参加者にいるかを確かめる。"""
+    """宿題の担当が文字起こしに出てくるか、話者が参加者にいるかを確かめる。
+
+    担当が見当たらないときは、その宿題の確認すること（CSV の「要確認」の列）に足す。
+    戻り値は、宿題に入らない確認（参加者にいない話者）の一覧。
+    """
     text, _ = read_text(path)
     speakers, body = set(), []
     for number, line in enumerate(text.split("\n"), start=1):
@@ -195,7 +213,6 @@ def check_against_transcript(data: dict, rows: list, path: str) -> list:
             speakers.add(item["speaker"])
         body.append(item.get("text") or "")
     haystack = "\n".join(body) + "\n" + "\n".join(speakers)
-    findings = []
     for r in rows:
         for owner in re.split(r"[、,，/／]", r["owner"]):
             name = _bare(owner)
@@ -203,8 +220,9 @@ def check_against_transcript(data: dict, rows: list, path: str) -> list:
                 continue
             surname = name.split()[0] if " " in name else name
             if name not in haystack and surname not in haystack:
-                findings.append(f"宿題{r['no']}の担当「{owner.strip()}」が文字起こしに見当たりません（聞き間違い・表記ゆれの可能性）")
-    participants = _text(data.get("participants"))
+                r["checks"].append(f"担当「{owner.strip()}」が文字起こしに見当たりません（聞き間違い・表記ゆれの可能性）")
+    findings = []
+    participants = _text(get_field(data, "participants"))
     for speaker in sorted(speakers):
         name = _bare(speaker)
         surname = name.split()[0] if " " in name else name
@@ -231,10 +249,10 @@ def main(argv: Optional[list] = None) -> int:
     base, nxt = dates_from_minutes(data)
     base = args.base_date or base
     nxt = args.next_meeting or nxt
-    tasks = extract_tasks(data) if any(k in data for k in ("tasks", "宿題", "action_items")) else []
+    tasks = extract_tasks(data) if has_field(data, "tasks") else []
     rows = build_rows(tasks, base, nxt)
 
-    stem = args.name or safe_filename(f"{base.isoformat() if base else '日付不明'}_{_text(data.get('title')) or '会議'}")
+    stem = args.name or safe_filename(f"{base.isoformat() if base else '日付不明'}_{_text(get_field(data, 'title')) or '会議'}")
     stem = safe_filename(re.sub(r"_?議事録$", "", stem))
     md_path = os.path.join(args.out_dir, f"{stem}_議事録.md")
     csv_path = os.path.join(args.out_dir, f"{stem}_宿題一覧.csv")
@@ -244,7 +262,7 @@ def main(argv: Optional[list] = None) -> int:
     findings = check_against_transcript(data, rows, args.transcript) if args.transcript else []
     if findings:
         data = dict(data)
-        data["unclear"] = _list(data.get("unclear")) + findings
+        data["unclear"] = _list(get_field(data, "unclear")) + findings  # 「要確認」の日本語の名前でもよい
     markdown, unsure = render(data, rows, base, nxt)
     write_text(md_path, markdown, overwrite=args.overwrite)
     write_text(csv_path, "\ufeff" + rows_to_csv(rows), overwrite=args.overwrite)
