@@ -21,15 +21,18 @@ skip() {
   exit 0
 }
 
+# .template/origin は1行に1つ。名前を変えたときは、古い名前の行も残せる
 [ -s "$tpl/origin" ] || skip "ひな型の名前の記録（.template/origin）がありません。"
-template=$(repo_name "$(cat "$tpl/origin")")
-[ -n "$template" ] || skip "ひな型の名前の記録（.template/origin）が読めません。"
+templates=$(tr -d '\r' < "$tpl/origin" | while IFS= read -r line || [ -n "$line" ]; do
+  [ -n "$line" ] && repo_name "$line"
+done)
+[ -n "$templates" ] || skip "ひな型の名前の記録（.template/origin）が読めません。"
 
 url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=""
 [ -n "$url" ] || skip "送信先が確認できません。"
 current=$(repo_name "$url")
 
-[ "$current" = "$template" ] && exit 0
+printf '%s\n' "$templates" | grep -qxF "$current" && exit 0
 
 f="$dir/docs/agents/handover.md"
 seed="$tpl/handover-seed.md"
