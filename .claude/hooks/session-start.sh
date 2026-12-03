@@ -1,6 +1,6 @@
 #!/bin/sh
 # 会話開始時に自動で動く仕組み。
-# 進め方（flow-map.md）と引き継ぎメモ（handover.md）は、AGENTS.md の公式の読み込み（@）で毎回読まれる。
+# 引き継ぎメモ（handover.md）は、AGENTS.md の公式の読み込み（@）で毎回読まれる。
 # ここでは、ひな型の複製の片づけと、引き継ぎメモが上限を超えたときの警告だけを行う。
 # 保存の上限の正は handover-trim.sh の KEEP。
 set -u
