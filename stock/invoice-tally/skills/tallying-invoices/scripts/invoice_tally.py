@@ -24,7 +24,7 @@ import shutil
 import sys
 from datetime import date
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import List, NamedTuple, Optional, Sequence
 
 # 入れたプラグインのフォルダに __pycache__ を作らない（納品物に中身の読めないファイルを残さないため）
 sys.dont_write_bytecode = True
@@ -71,12 +71,22 @@ def _parse_today(text: Optional[str]) -> date:
     return parsed
 
 
-def _load(args) -> Tuple[List[core.Record], List[core.Duplicate]]:
-    """記録を読んで検査し、重複の候補と打ち消しの組を探して各記録にも印を付ける。"""
+class Loaded(NamedTuple):
+    records: List[core.Record]          # すべての書類
+    tallied: List[core.Record]          # 集計に使う書類（--exclude で外したものを除く）
+    related: List[core.Duplicate]       # 重複の候補と打ち消しの組
+    variants: List[core.NameVariant]    # 同じ登録番号で取引先名が違う組
+
+
+def _load(args) -> Loaded:
+    """記録を読んで検査し、外す書類に印を付けてから、重複の候補と打ち消しの組・取引先名の違いを各記録に書く。"""
     records = core.load_records(args.records, today=_parse_today(getattr(args, "today", None)))
+    tallied = _apply_exclude(records, getattr(args, "exclude", None) or [])
     related = core.find_duplicates(records)
     core.mark_duplicates(related)
-    return records, related
+    variants = core.find_name_variants(records)
+    core.mark_name_variants(variants)
+    return Loaded(records, tallied, related, variants)
 
 
 def _apply_exclude(records: List[core.Record], exclude: Sequence[str]) -> List[core.Record]:
@@ -107,29 +117,39 @@ def _label(r: core.Record) -> str:
     return f"{r.source_file}（{r.display_name}）"
 
 
+def _files(d: core.Duplicate) -> str:
+    return " と ".join(core.file_label(r) for r in d.records)
+
+
 def _problem_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> List[str]:
     lines: List[str] = []
     for d in related:
         if not d.is_duplicate:
             continue
-        files = " と ".join(r.source_file for r in d.records)
-        advice = ("二重に計上しないよう、どれを集計から外すか決めてください" if d.level == core.DUP_SURE
-                  else "同じ書類を二度読み込んでいないか確かめてください")
-        lines.append(f"- [{d.level}] {files}: {d.reason}。{advice}")
+        if d.resolved:
+            advice = "外し済みのため、二重には計上していません"
+        elif d.level == core.DUP_SURE:
+            advice = "二重に計上しないよう、どれを集計から外すか決めてください"
+        else:
+            advice = "同じ書類を二度読み込んでいないか確かめてください"
+        lines.append(f"- [{d.level}] {_files(d)}: {d.reason}。{advice}")
     for level in (core.ERROR, core.CHECK):
         for r in records:
             for issue in r.issues:
-                if issue.level == level and issue.kind != "duplicate":
+                if issue.level == level and issue.kind == "":
                     lines.append(f"- [{level}] {_label(r)}: {issue.message}")
     return lines
 
 
-def _memo_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> List[str]:
-    lines = [f"- [{d.level}] {' と '.join(r.source_file for r in d.records)}: {d.reason}。"
+def _memo_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate],
+                variants: Sequence[core.NameVariant]) -> List[str]:
+    lines = [f"- [{d.level}] {_files(d)}: {d.reason}。"
              "返品・訂正なら、両方を集計に入れたままにします（差し引きされます）"
              for d in related if not d.is_duplicate]
+    lines += [f"- [取引先名の違い] {' と '.join(r.source_file for r in v.records)}: {core.name_variant_message(v)}"
+              for v in variants]
     lines += [f"- {_label(r)}: {i.message}" for r in records for i in r.issues
-              if i.level == core.NOTE and i.kind != "duplicate"]
+              if i.level == core.NOTE and i.kind == ""]
     return lines
 
 
@@ -148,25 +168,27 @@ def _table(rows: Sequence[core.TallyRow], first: str) -> List[str]:
     return out
 
 
-def format_report(records: Sequence[core.Record], related: Sequence[core.Duplicate],
-                  tallied: Optional[Sequence[core.Record]] = None) -> str:
+def format_report(loaded: Loaded, with_tally: bool = False) -> str:
     """利用者に見せる報告。問題を先に、集計を後に書く。"""
+    records, related = loaded.records, loaded.related
+    tallied = loaded.tallied if with_tally else None
     counts = {core.RESULT_OK: 0, core.CHECK: 0, core.ERROR: 0}
     for r in records:
         counts[r.result] += 1
     duplicates = [d for d in related if d.is_duplicate]
+    resolved = sum(1 for d in duplicates if d.resolved)
     lines = [f"# 請求書・領収書のまとめ: {len(records)}件"
              f"（OK {counts[core.RESULT_OK]}件・要確認 {counts[core.CHECK]}件・誤り {counts[core.ERROR]}件・"
-             f"重複の候補 {len(duplicates)}組）", ""]
+             f"重複の候補 {len(duplicates)}組" + (f"、うち外し済み {resolved}組" if resolved else "") + "）", ""]
 
     problems = _problem_lines(records, related)
     lines.append("## 先に確かめてほしいこと")
     lines.extend(problems or ["- ありません"])
     lines.append("")
 
-    memos = _memo_lines(records, related)
+    memos = _memo_lines(records, related, loaded.variants)
     if memos:
-        lines.append("## メモ（打ち消しの組・計算で補った値など）")
+        lines.append("## メモ（打ち消しの組・取引先名の違い・計算で補った値など）")
         lines.extend(memos)
         lines.append("")
 
@@ -206,8 +228,10 @@ def _excel_advice(records: Sequence[core.Record]) -> str:
             f"（Microsoft の案内: {EXCEL_HELP}）")
 
 
-def _has_problems(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> bool:
-    return any(d.is_duplicate for d in related) or any(r.result != core.RESULT_OK for r in records)
+def _has_problems(loaded: Loaded) -> bool:
+    """確かめてほしい点が残っているか（外して片づいた重複の組は数えない）。"""
+    return (any(d.is_duplicate and not d.resolved for d in loaded.related)
+            or any(r.result != core.RESULT_OK for r in loaded.records))
 
 
 # ---------------------------------------------------------------- 各コマンド
@@ -243,9 +267,9 @@ def cmd_number(args) -> int:
 
 
 def cmd_check(args) -> int:
-    records, related = _load(args)
-    print(format_report(records, related))
-    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
+    loaded = _load(args)
+    print(format_report(loaded))
+    return EXIT_PROBLEMS if _has_problems(loaded) else EXIT_OK
 
 
 def _write_list(records: Sequence[core.Record], path: Path, for_sheets: bool) -> None:
@@ -256,7 +280,7 @@ def _write_list(records: Sequence[core.Record], path: Path, for_sheets: bool) ->
 def _write_summaries(records: Sequence[core.Record], out: Path, for_sheets: bool) -> None:
     for by, name in (("month", MONTH_FILE), ("vendor", VENDOR_FILE)):
         rows = core.tally(records, by) + [core.grand_total(records)]
-        header, body = core.summary_rows(rows, by)
+        header, body = core.summary_rows(rows, by, for_sheets=for_sheets)
         if by == "vendor":
             body[-1][1] = ""
         core.write_csv(out / name, header, body, bom=not for_sheets)
@@ -274,40 +298,38 @@ def _print_files(records: Sequence[core.Record], paths: Sequence[Path], for_shee
 
 
 def cmd_csv(args) -> int:
-    records, related = _load(args)
+    loaded = _load(args)
     path = Path(args.out)
     _ensure_writable([path], args.overwrite)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_list(records, path, args.for_sheets)
-    print(f"一覧を書きました: {path}（{len(records)}件）")
-    _print_files(records, [path], args.for_sheets)
-    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
+    _write_list(loaded.records, path, args.for_sheets)
+    print(f"一覧を書きました: {path}（{len(loaded.records)}件）")
+    _print_files(loaded.records, [path], args.for_sheets)
+    return EXIT_PROBLEMS if _has_problems(loaded) else EXIT_OK
 
 
 def cmd_summary(args) -> int:
-    records, related = _load(args)
-    tallied = _apply_exclude(records, args.exclude)
+    loaded = _load(args)
     if args.out:
         out = Path(args.out)
         _ensure_writable([out / MONTH_FILE, out / VENDOR_FILE], args.overwrite)
         out.mkdir(parents=True, exist_ok=True)
-        _write_summaries(tallied, out, args.for_sheets)
-    print(format_report(records, related, tallied))
-    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
+        _write_summaries(loaded.tallied, out, args.for_sheets)
+    print(format_report(loaded, with_tally=True))
+    return EXIT_PROBLEMS if _has_problems(loaded) else EXIT_OK
 
 
 def cmd_run(args) -> int:
-    records, related = _load(args)
-    tallied = _apply_exclude(records, args.exclude)
+    loaded = _load(args)
     out = Path(args.out)
     targets = [out / LIST_FILE, out / MONTH_FILE, out / VENDOR_FILE]
     _ensure_writable(targets, args.overwrite)
     out.mkdir(parents=True, exist_ok=True)
-    _write_list(records, targets[0], args.for_sheets)
-    _write_summaries(tallied, out, args.for_sheets)
-    print(format_report(records, related, tallied))
-    _print_files(records, targets, args.for_sheets)
-    return EXIT_PROBLEMS if _has_problems(records, related) else EXIT_OK
+    _write_list(loaded.records, targets[0], args.for_sheets)
+    _write_summaries(loaded.tallied, out, args.for_sheets)
+    print(format_report(loaded, with_tally=True))
+    _print_files(loaded.records, targets, args.for_sheets)
+    return EXIT_PROBLEMS if _has_problems(loaded) else EXIT_OK
 
 
 def _folder_name(name: str) -> str:
@@ -423,7 +445,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--id", required=True, metavar="ID", help="ドライブ上のファイルの識別番号")
     p.add_argument("--url", required=True, metavar="URL", help="ドライブ上のファイルの URL")
     p.add_argument("--purpose", required=True, metavar="目的", help="何のためのファイルか（1行）")
-    p.add_argument("--base", default=".", metavar="作業フォルダ", help="docs/drive/ を作る場所（既定は今いるフォルダ）")
+    p.add_argument("--base", required=True, metavar="作業の親フォルダ",
+                   help="docs/drive/ を作る場所（請求書まとめ/ がある、作業の親フォルダ。いつも指定する）")
     add_today(p)
     p.set_defaults(func=cmd_drive_copy)
     return parser
@@ -432,7 +455,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(errors="replace")  # Windows の画面でも止まらないように
+            # Windows では画面やパイプの文字コードが cp932・cp1252 などになり、日本語が化けたり止まったりするため、
+            # いつも UTF-8 で出す（出せない文字があっても止まらない）
+            stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)

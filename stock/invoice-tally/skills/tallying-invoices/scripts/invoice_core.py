@@ -96,7 +96,7 @@ class ValueParseError(ValueError):
 class Issue:
     level: str
     message: str
-    kind: str = ""   # "duplicate" は重複の印（報告では重複の欄にまとめて出す）
+    kind: str = ""   # "duplicate"（重複の印）と "names"（取引先名の違い）は、報告では組ごとに1回だけ出す
 
 
 @dataclass(eq=False)
@@ -223,13 +223,48 @@ _TRAILING_DASHES = "-−‐‑‒–—―ーｰ"   # 「￥55,000-」のよう�
 _MINUS_MARKS = "△▲-−‐‑‒–—―"
 
 
+_DIGITS = "0123456789"
+
+
+def _leading_sign_message(text: str, value) -> str:
+    """数字の前にある、金額として扱えない印の知らせ（カンマの誤りと取り違えないように、印の名前を出す）。"""
+    first = text[0]
+    if first in _MINUS_MARKS:
+        return f"マイナスの印が重なっています（{value}）。書類を見直してください"
+    if first == "+":
+        return f"先頭にプラスの印「+」があります（{value}）。金額に + は使えません。印を外して数字だけを書いてください"
+    if first in "ーｰ":
+        return (f"先頭に長音の印「ー」があります（{value}）。マイナスの意味か決められません。"
+                "マイナスなら「-1,000」か「△1,000」と書いてください")
+    return f"金額の先頭に「{first}」があります（{value}）。数字の前の文字を見直してください"
+
+
+def _plain_amount(text: str, value) -> Decimal:
+    """カンマを除いた数字（と小数点）を Decimal にする。円の金額として怪しい小数点は止める。"""
+    if re.fullmatch(r"\d+(\.\d{3})+", text):
+        raise ValueParseError(f"小数点のあとに3桁の数字がある金額です（{value}）。桁区切りの「,」を「.」と"
+                              "読み違えた疑いがあります（1.000 は 1,000円 かもしれません）。書類を見直してください")
+    match = re.fullmatch(r"(\d+)(?:\.(\d+))?", text)
+    if not match:
+        others = "".join(sorted({c for c in text if c not in _DIGITS + ",."}))
+        detail = f"。数字・カンマ・小数点以外の文字「{others}」があります" if others else ""
+        raise ValueParseError(f"金額として読めません（{value}）{detail}")
+    whole, fraction = match.groups()
+    if fraction is not None and fraction not in ("0", "00"):
+        if set(fraction) == {"0"}:
+            raise ValueParseError(f"小数点のあとの 0 が多すぎる金額です（{value}）。書類を見直してください")
+        raise ValueParseError(f"1円未満の端数がある金額です（{value}）")
+    return Decimal(whole)
+
+
 def parse_amount(value) -> Union[Decimal, None, str]:
     """金額を Decimal（円単位の整数）にする。
 
     None と空文字は「書かれていない」として None、【要確認】は UNREADABLE を返す。
     全角数字・カンマ・￥・円・末尾の「-」（例: ￥55,000-）を受け付ける。
-    先頭の △ ▲ - − ‐ ‑ ‒ – — ― はマイナス。カンマの位置が3桁ごとでない値（例: 1,2345）や、
-    読めない値は ValueParseError。
+    先頭の △ ▲ - − ‐ ‑ ‒ – — ― はマイナス。次の値は ValueParseError（記録では【要確認】になる）:
+    カンマの位置が3桁ごとでない（1,2345）、小数点のあとに3桁（1.000。桁区切りの読み違いの疑い）、
+    .0・.00 以外の小数、先頭の + ・長音の ー・かっこ書きの (1,000)（マイナスの意味か決められない）。
     """
     if value is None:
         return None
@@ -248,18 +283,22 @@ def parse_amount(value) -> Union[Decimal, None, str]:
         for word in _CURRENCY_WORDS:
             text = text.replace(word, "")
         text = text.rstrip(_TRAILING_DASHES)
+        if text.startswith("(") and text.endswith(")"):
+            raise ValueParseError(f"かっこで囲まれた金額です（{value}）。マイナスの意味か決められません。"
+                                  "書類の注記などでマイナスと分かるときは「-1,000」か「△1,000」と書いてください")
         negative = bool(text) and text[0] in _MINUS_MARKS
         if negative:
             text = text[1:]
-        if "," in text:
+        if text and text[0] not in _DIGITS:
+            raise ValueParseError(_leading_sign_message(text, value))
+        if "," in text and re.fullmatch(r"[\d,.]+", text):
             if not re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", text):
                 raise ValueParseError(f"桁区切りのカンマの位置がおかしい金額です（{value}）")
             text = text.replace(",", "")
-        if not re.fullmatch(r"\d+(\.\d+)?", text):
-            raise ValueParseError(f"金額として読めません（{value}）")
-        number = Decimal(text)
+        number = _plain_amount(text, value)   # ほかの文字がまざっていれば、その文字を挙げて止める
         if negative:
             number = -number
+        return number
     else:
         raise ValueParseError(f"金額として読めません（{value!r}）")
     if number != number.to_integral_value():
@@ -465,16 +504,16 @@ def _fill_missing_taxes(missing, basis: str, total, known_sum: Decimal, complete
             added += nums[net_key] + tax
         return added
 
-    def note_each(reason: str) -> None:
+    def note_each(how: str = "", why: str = "") -> None:
         for _net_key, tax_key, label, _amount, candidates in missing:
             tax = nums[tax_key]
             methods = "・".join(n for n in names if candidates[n] == tax)
-            issues.append(Issue(NOTE, f"{label}の消費税額が書かれていないため、{reason}「{methods}」で計算した "
-                                      f"{yen(tax)} を入れました"))
+            issues.append(Issue(NOTE, f"{label}の消費税額が書かれていないため、{how}「{methods}」で計算した "
+                                      f"{yen(tax)} を入れました{why}"))
 
     if basis == BASIS_INCLUDED:
         added = apply(["切り捨て"] * len(missing))
-        note_each("")
+        note_each()
         return added, False
     if isinstance(total, Decimal) and complete:
         amounts = sum((line[3] for line in missing), Decimal(0))
@@ -483,7 +522,7 @@ def _fill_missing_taxes(missing, basis: str, total, known_sum: Decimal, complete
         for choice in tries:
             if sum((line[4][n] for line, n in zip(missing, choice)), Decimal(0)) == target:
                 added = apply(choice)
-                note_each("合計に合う")
+                note_each(how="合計に合う")
                 return added, False
         added = apply(["切り捨て"] * len(missing))
         issues.append(Issue(ERROR, "消費税額が書かれていないため計算しましたが、切り捨て・四捨五入・切り上げの"
@@ -491,7 +530,7 @@ def _fill_missing_taxes(missing, basis: str, total, known_sum: Decimal, complete
                                    f"{yen(known_sum + added)}）。金額の読み違いの疑いがあります"))
         return added, True
     added = apply(["切り捨て"] * len(missing))
-    note_each("合計と照らせないため ")
+    note_each(why="（合計と照らし合わせられないため、方法は確かめられていません）")
     return added, False
 
 
@@ -723,6 +762,11 @@ def invoice_number_key(number: str) -> str:
     return re.sub(r"(?<!\d)0+(?=\d)", "", text)
 
 
+def _number_shape(number: str) -> str:
+    """請求書番号の書き方（全角半角・大文字小文字・前後の空白だけをそろえる）。"""
+    return nfkc(number).strip().upper()
+
+
 @dataclass
 class Duplicate:
     level: str        # 重複・重複の疑い・打ち消しの組
@@ -732,6 +776,11 @@ class Duplicate:
     @property
     def is_duplicate(self) -> bool:
         return self.level != OFFSET
+
+    @property
+    def resolved(self) -> bool:
+        """重複の組のうち、集計に残っているのが1件以下（利用者が外して片づけた）か。"""
+        return self.is_duplicate and sum(1 for r in self.records if not r.excluded) <= 1
 
 
 DUP_SURE = "重複"
@@ -758,9 +807,10 @@ class _Groups:
 def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
     """同じ取引先の書類どうしを比べ、重複・重複の疑い・打ち消しの組を探す。消さずに知らせるだけ。
 
-    同じ請求書番号のとき:
+    同じ請求書番号（ハイフン・空白・頭の0などを除いて同じ）のとき:
       - 合計の符号が逆（片方がマイナス）なら「打ち消しの組」（返品・訂正の可能性。重複ではない）
       - 発行日と合計がどちらも違うなら「重複の疑い」（番号の振り直しの可能性）
+      - 書き方が違う（1-2 と 12、INV-1-0 と INV-10 など）なら「重複の疑い」（両方の書き方を見せる）
       - それ以外は「重複」
     番号が同じでなくても、発行日と合計が同じなら「重複の疑い」。
     取引先は、登録番号が検査に通っていれば番号で、無ければ名前の形で比べる。同じ2件を二度は知らせない。
@@ -803,12 +853,19 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
             total_differs = ta is not None and tb is not None and ta != tb
             na, nb = number_key(a), number_key(b)
             if na and na == nb:
+                same_shape = _number_shape(a.invoice_number) == _number_shape(b.invoice_number)
+                numbers = (f"請求書番号（{a.invoice_number}）" if same_shape
+                           else f"請求書番号（{a.invoice_number} と {b.invoice_number}）")
                 if ta is not None and tb is not None and ta * tb < 0:
-                    found.append(Duplicate(OFFSET, f"同じ請求書番号（{a.invoice_number}）で、合計の符号が逆"
+                    found.append(Duplicate(OFFSET, f"同じ{numbers}で、合計の符号が逆"
                                                    f"（{yen(ta)} と {yen(tb)}）。返品・訂正の可能性があります", [a, b]))
                 elif date_differs and total_differs:
-                    reason = (f"同じ取引先・同じ請求書番号（{a.invoice_number}）ですが、"
+                    reason = (f"同じ取引先・同じ{numbers}ですが、"
                               "発行日も合計も違います。番号の振り直しの可能性があります")
+                    found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+                elif not same_shape:
+                    reason = (f"同じ取引先で、{numbers}の書き方だけが違います"
+                              "（ハイフン・空白・頭の0などを除くと同じ）。同じ番号か、別の番号か確かめてください")
                     found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
                 else:
                     sure.join(a, b)
@@ -833,13 +890,74 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
     return sure_found + found
 
 
+def _names_in_order(records: Sequence[Record]) -> List[str]:
+    """記録の取引先名を、表記のゆれ（㈱と株式会社など）を除いて重ならないように、出てきた順に並べる。"""
+    names: "OrderedDict[str, str]" = OrderedDict()
+    for r in records:
+        if r.vendor_key:
+            names.setdefault(r.vendor_key, r.display_name)
+    return list(names.values())
+
+
+@dataclass
+class NameVariant:
+    registration: str      # T と 13桁
+    names: List[str]
+    records: List[Record]
+
+
+def find_name_variants(records: Sequence[Record]) -> List[NameVariant]:
+    """同じ登録番号（検査に通ったもの）なのに、取引先名が違う書類の組を探す。
+
+    店名と会社名の違い（レシートの店名と、請求書の会社名）のこともあれば、登録番号の読み違いのこともある。
+    """
+    groups: "OrderedDict[str, List[Record]]" = OrderedDict()
+    for r in records:
+        if r.registration_digits:
+            groups.setdefault(r.registration_digits, []).append(r)
+    found = []
+    for digits, group in groups.items():
+        names = _names_in_order(group)
+        if len(names) > 1:
+            found.append(NameVariant("T" + digits, names, group))
+    return found
+
+
+def mark_name_variants(variants: Sequence[NameVariant]) -> None:
+    """取引先名が違う組を、それぞれの記録の確認メモにも書く。"""
+    for v in variants:
+        for r in v.records:
+            r.issues.append(Issue(NOTE, name_variant_message(v), kind="names"))
+
+
+def name_variant_message(v: NameVariant) -> str:
+    return (f"同じ登録番号 {v.registration} の書類に、違う取引先名があります（{'・'.join(v.names)}）。"
+            "店名と会社名の違いなら問題ありません。別の取引先なら、登録番号の読み違いの疑いがあります")
+
+
+EXCLUDED_MARK = "（外し済み）"
+
+
+def file_label(r: Record) -> str:
+    """重複の知らせに出すファイル名。集計から外した書類には「（外し済み）」を付ける。"""
+    return r.source_file + (EXCLUDED_MARK if r.excluded else "")
+
+
 def mark_duplicates(duplicates: Sequence[Duplicate]) -> None:
-    """重複の候補と打ち消しの組を、それぞれの記録の確認メモにも書く（一覧の CSV で見えるように）。"""
+    """重複の候補と打ち消しの組を、それぞれの記録の確認メモにも書く（一覧の CSV で見えるように）。
+
+    集計から外す書類を決めた後に呼ぶ。外して片づいた組は【メモ】にし、外した書類に「（外し済み）」を付ける。
+    """
     for d in duplicates:
         for r in d.records:
-            others = "・".join(o.source_file for o in d.records if o is not r)
-            level = CHECK if d.is_duplicate else NOTE
-            r.issues.append(Issue(level, f"{d.level}: {others} と{d.reason}", kind="duplicate"))
+            others = "・".join(file_label(o) for o in d.records if o is not r)
+            message = f"{d.level}: {others} と{d.reason}"
+            if r.excluded:
+                message += "。この書類は集計から外し済み"
+            elif d.resolved:
+                message += "。ほかの書類を集計から外し済みのため、二重には計上していません"
+            level = CHECK if d.is_duplicate and not d.resolved else NOTE
+            r.issues.append(Issue(level, message, kind="duplicate"))
 
 
 # ---------------------------------------------------------------- 集計
@@ -883,11 +1001,17 @@ def tally(records: Sequence[Record], by: str) -> List[TallyRow]:
         for r in records:
             if r.registration_digits and r.vendor_key:
                 name_to_reg.setdefault(r.vendor_key, r.registration_digits)
+        members: Dict[str, List[Record]] = {}
         for r in records:
             reg = r.registration_digits or (name_to_reg.get(r.vendor_key) if r.vendor_key else None)
             key = "番号:" + reg if reg else "名前:" + (r.vendor_key or r.display_name)
             row = rows.setdefault(key, TallyRow(label=r.display_name, registration="T" + reg if reg else ""))
             row.add(r)
+            members.setdefault(key, []).append(r)
+        for key, row in rows.items():
+            names = _names_in_order(members[key])
+            if len(names) > 1:   # 同じ登録番号で取引先名が違うときは、名前を全部並べる
+                row.label = " / ".join(names)
         return sorted(rows.values(), key=lambda row: (-row.sums["total"], row.label))
     raise ValueError("by は month か vendor です")
 
@@ -953,11 +1077,15 @@ def looks_numeric(text: str) -> bool:
     return bool(text) and bool(_LOOKS_NUMERIC.fullmatch(nfkc(text).strip()))
 
 
-def summary_rows(rows: Sequence[TallyRow], by: str) -> Tuple[List[str], List[List[str]]]:
+def summary_rows(rows: Sequence[TallyRow], by: str, for_sheets: bool = False) -> Tuple[List[str], List[List[str]]]:
+    """集計の CSV の見出しと行。for_sheets なら、月（2026-10）や数に見える名前が日付や数に変わらないようにする。"""
     header = (SUMMARY_COLUMNS_MONTH if by == "month" else SUMMARY_COLUMNS_VENDOR) + SUMMARY_VALUE_COLUMNS
     out = []
     for row in rows:
-        head = [row.label] if by == "month" else [_safe_cell(row.label), row.registration]
+        label = _safe_cell(row.label)
+        if for_sheets:
+            label = _sheet_text(label)
+        head = [label] if by == "month" else [label, row.registration]
         out.append(head + [str(row.count)] + [str(int(row.sums[k])) for k in SUM_KEYS] + [str(row.pending)])
     return header, out
 
