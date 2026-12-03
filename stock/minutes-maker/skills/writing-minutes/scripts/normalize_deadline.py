@@ -221,7 +221,7 @@ def _nth_weekday(year: int, month: int, nth: Optional[int], weekday: int, words:
     first = dt.date(year, month, 1)
     day = first + dt.timedelta(days=(weekday - first.weekday()) % 7 + 7 * (nth - 1))
     if not 1 <= nth <= 5 or day.month != month:
-        raise _Invalid(f"その月に{words}はありません")
+        raise _Invalid(f"{year}年{month}月に{words}はありません。どの月のことかを確かめてください")
     return day
 
 
@@ -230,7 +230,7 @@ def _r_nth_weekday(m, base, nxt):
     year_text, month_word, month_text, nth_text, weekday = m.group(1), m.group(2), m.group(3), m.group(4), m.group(6)
     nth = int(nth_text) if nth_text else None
     target = WEEKDAY_INDEX[weekday]
-    words = m.group(0)
+    words = f"第{nth}{weekday}曜" if nth else f"最終{weekday}曜"  # 「12月の第5金曜」→ 第5金曜（説明の文に使う）
     if year_text and month_text:
         return _nth_weekday(int(year_text), int(month_text), nth, target, words), "ok", "", "date"
     base = _need(base)
@@ -240,20 +240,42 @@ def _r_nth_weekday(m, base, nxt):
     if month_text:
         month = int(month_text)
         if not 1 <= month <= 12:
-            raise _Invalid(f"存在しない月です（{words}）")
-        year = _infer_year(month, calendar.monthrange(base.year, month)[1], base, words)[0].year
+            raise _Invalid(f"存在しない月です（{m.group(0)}）")
+        year = _infer_year(month, calendar.monthrange(base.year, month)[1], base, m.group(0))[0].year
         return _nth_weekday(year, month, nth, target, words), "ok", "", "date"
-    # 月が言われていない: 会議の月で、過ぎていれば次の月（--past のときは、先なら前の月）
+    # 月が言われていない: 会議の月で、過ぎていれば次の月（--past のときは、先なら前の月）。
+    # その月に第5の曜日などが無いときは、別の月へ黙って移さず、要確認にする
     first = base.replace(day=1)
-    for _ in range(3):
+    for _ in range(2):
         try:
             day = _nth_weekday(first.year, first.month, nth, target, words)
         except _Invalid:
-            day = None
-        if day is not None and (day <= base if _OPTIONS["past"] else day >= base):
+            raise _Invalid(f"{first.year}年{first.month}月に{words}はありません。どの月のことかを確かめてください")
+        if day <= base if _OPTIONS["past"] else day >= base:
             return day, "ok", "月は基準の日から補いました", "date"
         first = _add_months(first, -1 if _OPTIONS["past"] else 1)
     raise _Invalid(f"{words}を日付にできませんでした")
+
+
+def _r_last_day(m, base, nxt):
+    """「最終日」「今月の最終日」「12月の最後の日」→ その月の最後の日。"""
+    year_text, month_word, month_text = m.group(1), m.group(2), m.group(3)
+    if year_text and month_text:
+        month = int(month_text)
+        if not 1 <= month <= 12:
+            raise _Invalid(f"存在しない月です（{m.group(0)}）")
+        return _month_end(int(year_text), month), "ok", "", "date"
+    base = _need(base)
+    if month_word:
+        first = _add_months(base.replace(day=1), _MONTH_OFFSET[month_word])
+        return _month_end(first.year, first.month), "ok", "", "date"
+    if month_text:
+        month = int(month_text)
+        if not 1 <= month <= 12:
+            raise _Invalid(f"存在しない月です（{m.group(0)}）")
+        year = _infer_year(month, calendar.monthrange(base.year, month)[1], base, m.group(0))[0].year
+        return _month_end(year, month), "ok", "", "date"
+    return _month_end(base.year, base.month), "ok", "今月の最終日", "date"
 
 
 def _r_week_number(m, base, nxt):
@@ -486,8 +508,9 @@ RULES = [
     (re.compile(r"(令和|r|平成|h)(元|\d{1,2})[年./-](\d{1,2})[月./-](\d{1,2})日?" + _WD), _r_wareki),
     (re.compile(r"(令和|r|平成|h)(元|\d{1,2})年度(?:末|内|中|いっぱい)?"), _r_wareki_fiscal),
     (re.compile(r"(令和|r|平成|h)(元|\d{1,2})年(\d{1,2})月の?(末日|末|中旬|上旬|初旬|下旬|中|内|いっぱい|初め|はじめ|頭)?(?![\d日])"), _r_wareki_month_part),
-    (re.compile(r"(?:(\d{4})年)?(?:(今月|来月|翌月|再来月)|(?<!\d)(\d{1,2})月)?の?(?:第(\d)|(最終の?|最後の?))([月火水木金土日])曜?"), _r_nth_weekday),
-    (re.compile(r"(?:(?:今月|来月|翌月|再来月)|(?<!\d)\d{1,2}月)?の?第\d週目?の?(?:[月火水木金土日]曜?)?"), _r_week_number),
+    (re.compile(r"(?:(\d{4})年)?(?:(今月|来月|翌月|再来月)|(?<!\d)(\d{1,2})月)?の?(?:第(\d)|(最終の?|最後の?))([月火水木金土日])曜"), _r_nth_weekday),
+    (re.compile(r"(?:(\d{4})年)?(?:(今月|来月|翌月|再来月)|(?<!\d)(\d{1,2})月)?の?(?:最終日|最後の日)"), _r_last_day),
+    (re.compile(r"(?:(?:今月|来月|翌月|再来月)|(?<!\d)\d{1,2}月)?の?第\d週目?の?(?:[月火水木金土日]曜)?"), _r_week_number),
     (re.compile(r"(?<!\d)(\d{4})[年/.-](\d{1,2})[月/.-](\d{1,2})日?" + _WD), _r_ymd),
     (re.compile(r"(再来年|来年|翌年|今年|本年)の?(\d{1,2})月(\d{1,2})日" + _WD), _r_year_word_md),
     (re.compile(r"(再来年|来年|翌年|今年|本年)の?(\d{1,2})/(\d{1,2})(?![\d/])日?" + _WD), _r_year_word_md),
@@ -499,7 +522,7 @@ RULES = [
     (re.compile(r"(今月|来月|翌月|再来月)の?(\d{1,2})日" + _WD), _r_rel_month_day),
     (re.compile(r"(\d{1,3})営業日"), _r_business),
     (re.compile(r"(?<!\d)(\d{1,3})日(?:後|以内|内|間|ほど|くらい|ぐらい|程度|で)"), _r_rel_days),
-    (re.compile(r"(?<![\d月/])(\d{1,2})日(?!間)" + _WD), _r_day_of_month),
+    (re.compile(r"(?<![\d月/第])(\d{1,2})日(?!間|目)" + _WD), _r_day_of_month),  # 「第1日目」は日付ではない
     (re.compile(r"(?<!\d)(\d{1,3})時間(?:後|以内|内|で)"), _r_rel_hours),
     (re.compile(r"(?<!\d)(\d{1,2})週間?(?:後|以内|内|で)"), _r_rel_weeks),
     (re.compile(r"(?<!\d)(\d{1,2})(?:か|ヶ|ケ|カ|ヵ|箇)月"), _r_rel_months),
@@ -509,7 +532,7 @@ RULES = [
     (re.compile(r"今日|本日|きょう|即日|当日"), _r_day_word(0)),
     (re.compile(r"(?<!\d)(?:一|1)昨日|おととい"), _r_day_word(-2)),  # 漢数字は先に数字に直っている
     (re.compile(r"昨日|きのう"), _r_day_word(-1)),
-    (re.compile(r"(再来週|先週|今週|来週|翌週|次週)の?([月火水木金土日])(?:曜)?"), _r_week_weekday),
+    (re.compile(r"(再来週|先週|今週|来週|翌週|次週)の?([月火水木金土日])曜"), _r_week_weekday),
     (re.compile(r"(再来週|先週|今週|来週|翌週|次週)の?(中|内|いっぱい|末|頭|初め|はじめ|早々|前半|後半)?"), _r_week_part),
     (re.compile(r"週明け"), _r_week_start),
     (re.compile(r"\(([月火水木金土日])\)|([月火水木金土日])曜"), _r_weekday),

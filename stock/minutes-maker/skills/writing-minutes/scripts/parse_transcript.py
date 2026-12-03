@@ -376,6 +376,10 @@ _TS_PLAIN_PREFIX = re.compile(r"^(\d{1,3}:\d{2}:\d{2}(?:[.,]\d{1,3})?)\s+(.*)$")
 _NAME_THEN_TS = re.compile(rf"^(.{{1,30}}?)\s+[\[(（]?({_TS_BODY})[\])）]?$")
 
 
+# 時刻の後ろが「--> 00:00:02」「〜 10:30」のように、もう1つの時刻へ続くとき（時間の幅）
+_TIME_RANGE_REST = re.compile(r"^\s*(?:-*>|→|〜|~|-|–|—|―)\s*\d{1,3}:\d{2}")
+# 時刻と話者の間の区切り（「00:00:05 - 山田: はじめます」）
+_TS_SEPARATOR = re.compile(r"^[-–—―]\s*")
 _LIST_MARK = re.compile(r"^(?:\d{1,3}[.)．）]|[(（]\d{1,3}[)）])")
 
 
@@ -415,11 +419,11 @@ def parse_plain(text: str, rules: SpeakerRules, result: Result) -> None:
         body = line
         has_own_time = False
         m = _TS_BRACKET_PREFIX.match(body) or _TS_PLAIN_PREFIX.match(body)
-        if m and m.group(2).lstrip().startswith(("->", "-->", "→", "〜", "~", "-")):
+        if m and _TIME_RANGE_REST.match(m.group(2)):
             m = None  # 「00:00:01.000 --> 00:00:02.000 で開始」のような時間の幅は、行ごと本文に残す
         if m and parse_timestamp(m.group(1)) is not None:
             time = format_seconds(parse_timestamp(m.group(1)))
-            body = m.group(2).strip()
+            body = _TS_SEPARATOR.sub("", m.group(2).strip(), count=1)  # 「00:00:05 - 山田: …」の「- 」
             has_own_time = True
             if not body:
                 current_time = time

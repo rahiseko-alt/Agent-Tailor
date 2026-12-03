@@ -194,6 +194,17 @@ class ArrowInMemoTest(unittest.TestCase):
                 self.assertEqual(r.fmt, "txt")
                 self.assertEqual([u.text for u in r.utterances], ["打ち合わせメモ", line, "了解です"])
 
+    def test_time_dash_speaker(self):
+        # 3回目の見直し3: 「00:00:05 - 山田: はじめます」は時刻と話者を読む（- – — のどれでも）
+        r = self.parse("00:00:05 - 山田: はじめます\n00:00:09 – 佐藤：了解です\n[00:00:12] — 鈴木: はい\n")
+        self.assertEqual([(u.time, u.speaker, u.text) for u in r.utterances],
+                         [("00:00:05", "山田", "はじめます"), ("00:00:09", "佐藤", "了解です"), ("00:00:12", "鈴木", "はい")])
+
+    def test_time_range_line_kept_whole(self):
+        for line in ("10:00:00 〜 10:30:00 会議", "10:00:00 - 10:30:00 会議", "00:00:01.000 --> 00:00:02.000 で開始"):
+            with self.subTest(line=line):
+                self.assertEqual([u.text for u in self.parse(line + "\n").utterances], [line])
+
     def test_timing_with_text_inside_subtitles_is_kept(self):
         r = self.parse("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n山田: はい\n\n"
                        "00:00:04.000 --> 00:00:06.000 で開始に決定\n佐藤: 了解\n", "a.vtt")

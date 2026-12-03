@@ -96,6 +96,21 @@ class DeadlineTableTest(unittest.TestCase):
         ("2027年2月の最終月曜", "2027-02-22", "ok"),
         ("第二金曜まで", "2026-12-11", "ok"),
         ("第2週の金曜", None, "unparsed"),
+        # 最終日・最後の日は月の最後の日（3回目の見直し1: 「日」を日曜と読まない）
+        ("今月の最終日", "2026-12-31", "ok"),
+        ("12月の最終日", "2026-12-31", "ok"),
+        ("月の最終日まで", "2026-12-31", "ok"),
+        ("最終日", "2026-12-31", "ok"),
+        ("最後の日", "2026-12-31", "ok"),
+        ("来月の最終日", "2027-01-31", "ok"),
+        ("2027年2月の最終日", "2027-02-28", "ok"),
+        ("最終日曜", "2026-12-27", "ok"),
+        ("最終金額確定後", None, "unparsed"),
+        ("第1日目", None, "unparsed"),
+        ("来週の日程が決まり次第", "2026-12-07", "estimated"),  # 「来週」だけを読む。日曜にしない
+        # その月に無い第N（3回目の見直し2: 黙って次の月に移さない）
+        ("第5金曜", None, "unparsed"),
+        ("今月の第5金曜", None, "unparsed"),
         ("12月第2週まで", None, "unparsed"),
         # 年度（再レビュー4）。2026-12-03 は 2026年度（2026年4月〜2027年3月）
         ("今年度末", "2027-03-31", "estimated"),
@@ -241,8 +256,20 @@ class OptionsTest(unittest.TestCase):
         self.assertIn("より後", r["note"])
 
     def test_nth_weekday_missing(self):
-        r = normalize("12月の第5金曜", BASE)
-        self.assertEqual((r["date"], r["status"]), (None, "unparsed"))
+        for text in ("12月の第5金曜", "第5金曜"):
+            with self.subTest(text=text):
+                r = normalize(text, BASE)
+                self.assertEqual((r["date"], r["status"]), (None, "unparsed"))
+                self.assertTrue(r["needs_check"])
+                self.assertIn("2026年12月に第5金曜はありません", r["note"])
+
+    def test_weekday_needs_youbi(self):
+        # 「日」「金」の1文字だけでは曜日と読まない（最終日・最終金額・第1日目）
+        for text in ("最終日", "最終金額確定後", "第1日目", "今月の最終日"):
+            with self.subTest(text=text):
+                r = normalize(text, BASE)
+                self.assertNotEqual(r["date"], "2026-12-27")
+                self.assertNotEqual(r["date"], "2026-12-25")
 
     def test_leap_year_rolls_forward(self):
         r = normalize("2/29", dt.date(2027, 12, 1))
