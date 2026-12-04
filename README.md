@@ -53,7 +53,7 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 | `stock/invoice-tally/` | 請求書・領収書を読み取り、登録番号と税額を確かめて、月別・取引先別に集計する |
 | `stock/roster-cleaner/` | 名簿や一覧表の表記ゆれを整え、重複を見つけ、2つの表を突き合わせる |
 
-入れ方の例: `/plugin install minutes-maker --marketplace rahiseko-alt/agent-type-a`
+入れ方の例: `/plugin marketplace add rahiseko-alt/Agent-Tailor` のあと `/plugin install minutes-maker@rahiseko-tailor`
 
 ## 入っているもの
 

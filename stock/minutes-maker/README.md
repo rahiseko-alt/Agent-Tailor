@@ -23,7 +23,8 @@
 Claude Code で次の1行を打ちます。
 
 ```
-/plugin install minutes-maker --marketplace rahiseko-alt/agent-type-a
+/plugin marketplace add rahiseko-alt/Agent-Tailor
+/plugin install minutes-maker@rahiseko-tailor
 ```
 
 claude.ai では、配られた zip ファイルを Customize > Plugins > Add > Upload plugin から選びます。

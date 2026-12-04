@@ -21,7 +21,8 @@ Cleans Japanese customer lists and rosters: fixes spelling variations, finds dup
 Claude Code で次の1行を送ります:
 
 ```
-/plugin install roster-cleaner --marketplace rahiseko-alt/agent-type-a
+/plugin marketplace add rahiseko-alt/Agent-Tailor
+/plugin install roster-cleaner@rahiseko-tailor
 ```
 
 claude.ai では、Customize > Plugins > Add > Upload plugin から、このフォルダを圧縮した zip を選びます。

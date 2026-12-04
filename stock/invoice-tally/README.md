@@ -25,7 +25,8 @@ totals that do not add up, and likely duplicates.
 Claude Code では、次の1行を打ちます。
 
 ```
-/plugin install invoice-tally --marketplace rahiseko-alt/agent-type-a
+/plugin marketplace add rahiseko-alt/Agent-Tailor
+/plugin install invoice-tally@rahiseko-tailor
 ```
 
 claude.ai では、このフォルダを圧縮した zip を、Customize > Plugins > Add > Upload plugin から選びます。
