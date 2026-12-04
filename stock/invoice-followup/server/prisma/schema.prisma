@@ -1,0 +1,33 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Invoice {
+  id                       String    @id
+  clientName               String
+  clientContact            String?
+  issuerName               String
+  issuerRegistrationNumber String?
+  bankAccount              String?
+  issueDate                DateTime
+  dueDate                  DateTime?
+  sentAt                   DateTime?
+  lines                    Json
+  payments                 Payment[]
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+}
+
+model Payment {
+  id        String   @id
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  amount    Int
+  paidAt    DateTime
+  note      String?
+}
