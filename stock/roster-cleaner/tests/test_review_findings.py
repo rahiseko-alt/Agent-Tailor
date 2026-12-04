@@ -34,12 +34,13 @@ class DuplicateHeaderTest(unittest.TestCase):
 
 
 class IdCaseTest(unittest.TestCase):
-    """指摘2: 番号の列は大文字小文字を区別する（幅と空白はそろえる）。"""
+    """指摘2: 番号の列は大文字小文字を区別する（幅と前後の空白はそろえる）。"""
 
     def test_id_key_keeps_case(self):
         self.assertNotEqual(normalize("id", "ABC123").key, normalize("id", "abc123").key)
         self.assertEqual(normalize("id", "ＡＢＣ１２３").key, "ABC123")
-        self.assertEqual(normalize("id", " ABC 123 ").key, "ABC123")
+        # 3回目の見直し: 前後の空白は消すが、中の空白は残す（AB 123 と AB123 を同じ番号にしない）
+        self.assertEqual(normalize("id", " ABC 123 ").key, "ABC 123")
 
     def test_names_still_ignore_case(self):
         self.assertEqual(normalize("name", "TARO").key, normalize("name", "taro").key)

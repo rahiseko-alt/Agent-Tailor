@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from roster_core import RosterError  # noqa: E402
 from roster_core.clean import CHANGE_HEADER, ISSUE_HEADER, clean_table, describe_types, drop_rows, parse_rows  # noqa: E402
 from roster_core.csvio import MAX_MB, MAX_ROWS, cell, is_blank, output_path, read_table, write_csv  # noqa: E402
-from roster_core.dupes import default_rules, duplicate_rows, find_duplicates, parse_rule  # noqa: E402
+from roster_core.dupes import FUZZY_MAX_ROWS, default_rules, duplicate_rows, find_duplicates, parse_rule  # noqa: E402
 from roster_core.normalize import TYPE_LABELS, Options, guess_type, resolve_type  # noqa: E402
 from roster_core.reconcile import DEFAULT_HINT, reconcile  # noqa: E402
 from roster_core.dupes import parse_threshold  # noqa: E402
@@ -139,6 +139,9 @@ def build_parser():
                    help="この列が似ていれば重複の候補（例: 氏名:0.8）。度合いを書かなければ 0.8")
     s.add_argument("--block", metavar="列[+列]",
                    help="似ているかの比べを、この列が同じ行どうしだけに絞る（例: 郵便番号）。行が多いときに速くなる")
+    s.add_argument("--fuzzy-max-rows", type=_not_negative(int, "整数"), default=FUZZY_MAX_ROWS, metavar="行数",
+                   help="似ているかの比べを行う行数の上限（ふつうは %d。超えたら「同じ」の比べだけを行う。0 で上限なし）"
+                        % FUZZY_MAX_ROWS)
     _types_opts(s)
     _common(s)
 
@@ -291,6 +294,18 @@ def cmd_dupes(args):
         rules = default_rules({t.names[i]: k for i, k in types.items()})
         if not rules:
             raise RosterError("重複を探す列が決まりません。--key 電話 や --fuzzy 氏名 のように指定してください。")
+    count = t.data_count()
+    fuzzy = [r for r in rules if r.threshold is not None]
+    if fuzzy and args.fuzzy_max_rows and count > args.fuzzy_max_rows:
+        rules = [r for r in rules if r.threshold is None]
+        print("データが %d 行あり、似ているかの比べの上限（%d 行）を超えるため、似ているかの比べは行いませんでした"
+              "（%s）。「同じ」の比べは全部の行で行います。似ているかの比べも行うときは、時間がかかってよければ "
+              "--fuzzy-max-rows %d のように上限を上げるか（0 で上限なし）、--block 郵便番号 のように絞ってください。"
+              % (count, args.fuzzy_max_rows, "、".join("%sが似ている" % r.label for r in fuzzy),
+                 max(count, args.fuzzy_max_rows * 2)))
+        if not rules:
+            print("「同じ」の比べの指定が無いため、重複の候補は探していません。ファイルは書き出していません。")
+            return
     print("重複とみなす決まり: %s" % "、".join(
         "%sが同じ" % r.label if r.threshold is None else "%sが似ている（%d%%以上）" % (r.label, round(r.threshold * 100))
         for r in rules))

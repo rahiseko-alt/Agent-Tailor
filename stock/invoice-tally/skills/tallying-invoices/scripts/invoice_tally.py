@@ -175,12 +175,14 @@ def _money(value) -> str:
 
 def _table(rows: Sequence[core.TallyRow], first: str) -> List[str]:
     head = [first, "件数", "10%対象(税抜)", "10%消費税", "8%対象(軽減・税抜)", "8%消費税(軽減)",
-            "対象外・非課税", "合計(税込)", "源泉徴収税額", "保留の件数", "保留の合計(税込)", "金額不足の件数"]
+            "対象外・非課税", "合計(税込)", "源泉徴収税額", "うち要確認の件数", "うち要確認の合計(税込)",
+            "保留の件数", "保留の合計(税込)", "金額不足の件数"]
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for row in rows:
         label = row.label + (f" {row.registration}" if row.registration else "")
         cells = ([label, f"{row.count}"] + [_money(row.sums[k]) for k in core.SUM_KEYS]
-                 + [f"{row.held}", _money(row.held_total), f"{row.pending}"])
+                 + [f"{row.unsure}", _money(row.unsure_total),
+                    f"{row.held}", _money(row.held_total), f"{row.pending}"])
         out.append("| " + " | ".join(cells) + " |")
     return out
 
@@ -210,8 +212,10 @@ def format_report(loaded: Loaded, with_tally: bool = False) -> str:
         lines.append("")
 
     if tallied is not None:
-        lines.append("表の金額は、確認済みの書類（問題が無いか、確かめて入れると決めた書類）だけを足しています。"
-                     "【誤り】や、決まっていない重複の候補は「保留」として、件数と合計を別に数えています。")
+        lines.append("表の金額（経理上の合計）は、集計に入れた書類を足しています。問題の無い書類と、確かめて入れると決めた書類のほか、"
+                     "【要確認】だけの書類（登録番号が無いなど）も含みます。その件数と合計は「うち要確認」に内数で出しています。"
+                     "金額は書類のとおりでも、仕入税額控除の対象になるか（税務上の扱い）は、別に確かめが要ります。"
+                     "【誤り】や、決まっていない重複の候補は「保留」として、金額の列に足さず、件数と合計を別に数えています。")
         lines.append("")
         lines.append("## 月別（発行日の月）")
         lines.extend(_table(core.tally(tallied, "month"), "月"))
@@ -225,7 +229,7 @@ def format_report(loaded: Loaded, with_tally: bool = False) -> str:
         if held:
             lines.append(f"- 保留にした書類（{len(held)}件）: "
                          + ", ".join(f"{r.source_file}（{'・'.join(r.hold_reasons)}）" for r in held)
-                         + "。確認済みの合計には入れていません。元の書類で確かめ、二重なら外し、"
+                         + "。金額の列（経理上の合計）には入れていません。元の書類で確かめ、二重なら外し、"
                          "書類のとおりで入れてよければ、その書類を「確かめて入れる」と指定します")
         wrong = [r.source_file for r in tallied if r.tally_status == core.INCLUDED and r.result == core.ERROR]
         if wrong:
@@ -297,18 +301,28 @@ def cmd_check(args) -> int:
     return EXIT_PROBLEMS if _has_problems(loaded) else EXIT_OK
 
 
-def _write_list(records: Sequence[core.Record], path: Path, for_sheets: bool) -> None:
-    core.write_csv(path, core.CSV_COLUMNS, [core.record_row(r, for_sheets=for_sheets) for r in records],
-                   bom=not for_sheets)
+def _list_job(records: Sequence[core.Record], path: Path, for_sheets: bool):
+    return (path, core.CSV_COLUMNS, [core.record_row(r, for_sheets=for_sheets) for r in records], not for_sheets)
 
 
-def _write_summaries(records: Sequence[core.Record], out: Path, for_sheets: bool) -> None:
+def _summary_jobs(records: Sequence[core.Record], out: Path, for_sheets: bool) -> list:
+    jobs = []
     for by, name in (("month", MONTH_FILE), ("vendor", VENDOR_FILE)):
         rows = core.tally(records, by) + [core.grand_total(records)]
         header, body = core.summary_rows(rows, by, for_sheets=for_sheets)
         if by == "vendor":
             body[-1][1] = ""
-        core.write_csv(out / name, header, body, bom=not for_sheets)
+        jobs.append((out / name, header, body, not for_sheets))
+    return jobs
+
+
+def _write_list(records: Sequence[core.Record], path: Path, for_sheets: bool) -> None:
+    core.write_csv_all([_list_job(records, path, for_sheets)])
+
+
+def _write_summaries(records: Sequence[core.Record], out: Path, for_sheets: bool) -> None:
+    """月別と取引先別の集計を、両方書けたときだけ置き換える。"""
+    core.write_csv_all(_summary_jobs(records, out, for_sheets))
 
 
 def _print_files(records: Sequence[core.Record], paths: Sequence[Path], for_sheets: bool) -> None:
@@ -350,8 +364,9 @@ def cmd_run(args) -> int:
     targets = [out / LIST_FILE, out / MONTH_FILE, out / VENDOR_FILE]
     _ensure_writable(targets, args.overwrite)
     out.mkdir(parents=True, exist_ok=True)
-    _write_list(loaded.records, targets[0], args.for_sheets)
-    _write_summaries(loaded.tallied, out, args.for_sheets)
+    # 一覧と2つの集計は、全部書けたときだけ置き換える（途中で失敗したら1つも作らない）
+    core.write_csv_all([_list_job(loaded.records, targets[0], args.for_sheets)]
+                       + _summary_jobs(loaded.tallied, out, args.for_sheets))
     print(format_report(loaded, with_tally=True))
     _print_files(loaded.records, targets, args.for_sheets)
     return EXIT_PROBLEMS if _has_problems(loaded) else EXIT_OK
