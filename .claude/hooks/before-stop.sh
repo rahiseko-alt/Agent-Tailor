@@ -18,7 +18,7 @@ fi
 if echo "$changed" | grep -q '^plugins/agent-tailor/'; then
   sh tests/tailor-check.test.sh >/dev/null 2>&1 || fail="$fail tests/tailor-check.test.sh"
 fi
-if echo "$changed" | grep -q '^stock/'; then
+if echo "$changed" | grep -Eq '^(stock|templates)/'; then
   sh tests/stock.test.sh >/dev/null 2>&1 || fail="$fail tests/stock.test.sh"
 fi
 python3 .claude/hooks/banned-words.py --scan || fail="$fail 使わない呼び名"

@@ -19,6 +19,11 @@ for d in "$root"/stock/*/; do
   for f in README.md 操作フロー.md check.sh; do
     [ -s "$d/$f" ] && ok "$name: $f がある" || ng "$name: $f がありません"
   done
+  if grep -lE '【書く】|\{\{' "$d/README.md" "$d/操作フロー.md" 2>/dev/null | grep -q .; then
+    ng "$name: ひな形の書きかけ（【書く】か {{ }}）が残っています"
+  else
+    ok "$name: ひな形の書きかけが無い"
+  fi
   if find "$d/evidence" -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) 2>/dev/null | grep -q .; then
     ok "$name: 実画面の証拠画像がある"
   else
@@ -44,5 +49,29 @@ for d in "$root"/stock/*/; do
     || ng "$name: 目録（.claude-plugin/marketplace.json）に載っていません"
 done
 [ $found = 1 ] || ng "ストック製品がありません"
+# ひな形（templates/）から始めた製品が、必ず入れるものをそろえ、テストを書くまで合格しないこと
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+if STOCK_DIR="$tmp" sh "$root/templates/new-stock.sh" sample-tool 見本 >/dev/null 2>&1; then
+  t="$tmp/sample-tool"
+  for f in README.md 操作フロー.md check.sh evidence/README.md; do
+    [ -s "$t/$f" ] && ok "ひな形: $f がある" || ng "ひな形: $f がありません"
+  done
+  grep -q '【書く】' "$t/README.md" && ok "ひな形: 書きかけの印がある" || ng "ひな形: 書きかけの印がありません"
+  grep -rq '{{' "$t" && ng "ひな形: 名前が入っていない所があります" || ok "ひな形: 名前が入る"
+  grep -q 'sample-tool@rahiseko-tailor' "$t/README.md" && ok "ひな形: 入れ方に製品名が入る" || ng "ひな形: 入れ方に製品名が入りません"
+  (cd "$t" && sh check.sh >/dev/null 2>&1) && ng "ひな形: テストが無いのに check.sh が合格します" || ok "ひな形: テストを書くまで check.sh は落ちる"
+  STOCK_DIR="$tmp" sh "$root/templates/new-stock.sh" sample-tool >/dev/null 2>&1 && ng "ひな形: すでにある名前を断りません" || ok "ひな形: すでにある名前を断る"
+else
+  ng "ひな形: sh templates/new-stock.sh で作れません"
+fi
+for bad in Bad_Name -x x- a--b "a
+b"; do
+  STOCK_DIR="$tmp" sh "$root/templates/new-stock.sh" "$bad" >/dev/null 2>&1 && ng "ひな形: 悪い名前（$bad）を断りません" || ok "ひな形: 悪い名前を断る"
+done
+STOCK_DIR="$tmp" sh "$root/templates/new-stock.sh" good-name "a
+b" >/dev/null 2>&1 && ng "ひな形: 改行のある表示名を断りません" || ok "ひな形: 改行のある表示名を断る"
+[ -e "$tmp/good-name" ] && ng "ひな形: 断ったのにフォルダが残っています" || ok "ひな形: 断ったらフォルダを作らない"
+rm -rf "$tmp"
 [ $fail = 0 ] && echo "すべて合格"
 exit $fail
