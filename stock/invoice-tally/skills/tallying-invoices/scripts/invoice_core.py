@@ -961,7 +961,7 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
                 reason += "。請求書番号は別々なので、別の取引の可能性もあります"
             found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
 
-    found = _settle_unclear(deferred, sure, sure_pairs, order) + found
+    found = _settle_unclear(deferred, sure, sure_pairs, order, name_to_reg) + found
 
     clusters: "OrderedDict[int, List[Record]]" = OrderedDict()
     for a, b in sure_pairs:
@@ -977,26 +977,32 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
 
 
 def _settle_unclear(deferred: Sequence[Tuple[Record, Record]], sure: "_Groups",
-                    sure_pairs: List[Tuple[Record, Record]], order: Dict[int, int]) -> List[Duplicate]:
+                    sure_pairs: List[Tuple[Record, Record]], order: Dict[int, int],
+                    name_to_reg: Dict[str, str]) -> List[Duplicate]:
     """登録番号の無い書類と、番号のある書類の「重複」の組を決める。
 
     番号の無い書類（とその「重複」の仲間）の相手が1つの登録番号だけなら、これまでどおり「重複」にまとめる。
     相手の登録番号が2つ以上なら、どちらの取引先か決められないので、1組ずつ「重複の疑い」にする
     （番号の違う書類どうしを同じ「重複」の組に入れず、別の取引先の書類を外させないため）。
     """
+    def reg_of(r: Record) -> Optional[str]:
+        """その書類に効く登録番号（書類に無ければ、別の名前で結びついた番号）。"""
+        return r.registration_digits or (name_to_reg.get(r.vendor_key) if r.vendor_key else None)
+
     by_group: "OrderedDict[int, List[Tuple[Record, Record]]]" = OrderedDict()
     for unclear_doc, other in deferred:
         by_group.setdefault(sure.find(id(unclear_doc)), []).append((unclear_doc, other))
     found: List[Duplicate] = []
     for pairs in by_group.values():
-        if len({other.registration_digits for _, other in pairs}) == 1:
+        if len({reg_of(other) for _, other in pairs}) == 1:
             for a, b in pairs:
                 sure.join(a, b)
                 sure_pairs.append((a, b) if order[id(a)] < order[id(b)] else (b, a))
             continue
         for unclear_doc, other in pairs:
             partners = [o for u, o in pairs if u is unclear_doc]
-            listed = " と ".join(f"{o.source_file}（登録番号 T{o.registration_digits}）" for o in partners)
+            listed = " と ".join(f"{o.source_file}（登録番号 T{reg_of(o)}）" if reg_of(o) else o.source_file
+                                for o in partners)
             reason = (f"同じ取引先名・同じ請求書番号（{unclear_doc.invoice_number}）ですが、"
                       f"{unclear_doc.source_file} には登録番号が無く、どちらの取引先か決められません。"
                       f"{unclear_doc.source_file} は {listed} のどちらかと重複の疑いがあります"

@@ -86,3 +86,20 @@ class NoRegistrationDoesNotJoinTwoNumbers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AliasLinkedRegistrationCountsAsOne(unittest.TestCase):
+    """6回目のレビュー: 番号の無い書類でも、別の名前で番号 A に結びついていれば A として数える。"""
+
+    def test_alias_with_single_registration_is_normal_duplicate(self):
+        p = record(source_file="p.pdf", invoice_number="1")
+        q = record(source_file="q.pdf", registration_number=VALID_B, invoice_number="2")
+        r = record(source_file="r.pdf", registration_number=None, invoice_number="1")
+        s2 = record(source_file="s2.pdf", vendor_name="株式会社別名", registration_number=None, invoice_number="1")
+        s = record(source_file="s.pdf", vendor_name="株式会社別名", invoice_number="9")
+        found = core.find_duplicates([p, q, r, s2, s])
+        for d in found:
+            self.assertNotIn("TNone", d.reason)
+        sure = [files(d) for d in found if d.level == core.DUP_SURE]
+        self.assertTrue(any({"p.pdf", "r.pdf"} <= g for g in sure), sure)
+        self.assertFalse(any("q.pdf" in g for g in sure), sure)
