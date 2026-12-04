@@ -58,7 +58,7 @@ class HolidayTest(unittest.TestCase):
 
 class YukyuTest(unittest.TestCase):
     def test_full_time(self):
-        g = yukyu.grants(D(2020, 4, 1), D(2027, 12, 31))
+        g = yukyu.grants(D(2020, 4, 1), D(2027, 12, 31), days_per_week=5)
         self.assertEqual(g[0], (D(2020, 10, 1), 10))
         self.assertEqual([x[1] for x in g], [10, 11, 12, 14, 16, 18, 20, 20])
 
@@ -71,7 +71,7 @@ class YukyuTest(unittest.TestCase):
         self.assertEqual(g[0][1], 10)
 
     def test_month_end_hire(self):
-        self.assertEqual(yukyu.grants(D(2026, 8, 31), D(2027, 3, 1))[0][0], D(2027, 2, 28))
+        self.assertEqual(yukyu.grants(D(2026, 8, 31), D(2027, 3, 1), days_per_week=5)[0][0], D(2027, 2, 28))
 
     def test_five_days(self):
         self.assertEqual(yukyu.five_day_check(D(2026, 4, 1), 10, 5, D(2026, 12, 1))[0], "達成")
@@ -85,8 +85,9 @@ class YukyuTest(unittest.TestCase):
         with self.assertRaises(yukyu.MissingDays):
             yukyu.grants(D(2026, 1, 1), D(2027, 12, 31), days_per_week=0, hours_per_week=20)
 
-    def test_empty_days_and_hours_is_full_time(self):
-        self.assertEqual(yukyu.grants(D(2026, 1, 1), D(2026, 7, 1), days_per_week=0, hours_per_week=0)[0][1], 10)
+    def test_empty_days_and_hours_is_not_guessed(self):
+        with self.assertRaises(yukyu.MissingDays):
+            yukyu.grants(D(2026, 1, 1), D(2026, 7, 1), days_per_week=0, hours_per_week=0)
 
 
 class SaburokuTest(unittest.TestCase):

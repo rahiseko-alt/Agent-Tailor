@@ -20,11 +20,13 @@ def daily_reminders():
 		if frappe.db.exists("ToDo", {"reference_type": "Roumu Procedure", "reference_name": p.name,
 									 "allocated_to": p.assigned_to, "status": "Open"}):
 			continue
+		frappe.db.savepoint("roumu_assign")
 		try:
 			assign({
 				"assign_to": [p.assigned_to], "doctype": "Roumu Procedure", "name": p.name, "date": p.due_date,
 				"description": "%s %s %s（期限 %s）" % (p.company, p.kind, p.employee_name or "", p.due_date),
 			})
-		except Exception:  # 1件が失敗しても残りは続ける（記録はエラーログに残る）
+		except Exception:  # 1件が失敗しても残りは続ける（途中まで書いた分は戻し、記録はエラーログに残る）
+			frappe.db.rollback(save_point="roumu_assign")
 			frappe.log_error("手続きの担当付けに失敗: %s" % p.name)
 	frappe.db.commit()

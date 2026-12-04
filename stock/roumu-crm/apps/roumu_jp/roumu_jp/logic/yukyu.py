@@ -37,16 +37,14 @@ class MissingDays(ValueError):
 def week_days_class(days_per_week=None, hours_per_week=None):
     """表の行（5・4・3・2・1）。週30時間以上なら日数にかかわらず通常（5）。
 
-    日数も時間も無いときは通常（5）とみなす。時間が30時間未満で日数が無いときは決められない（MissingDays）。
+    日数が無いとき（時間が30時間以上の人を除く）は決められない（MissingDays）。推定はしない。
     """
     days_per_week = days_per_week or None  # 空（0）は「無い」
     hours_per_week = hours_per_week or None
     if hours_per_week is not None and hours_per_week >= 30:
         return 5
     if days_per_week is None:
-        if hours_per_week is not None:
-            raise MissingDays("週30時間未満で、週の所定日数が空です")
-        return 5
+        raise MissingDays("週の所定日数が空です" if hours_per_week is None else "週30時間未満で、週の所定日数が空です")
     if days_per_week >= 5:
         return 5
     return max(1, int(days_per_week))

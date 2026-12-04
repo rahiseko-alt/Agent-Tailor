@@ -67,6 +67,8 @@ def _leave_type():
 			"allow_negative": 0, "include_holiday": 0, "is_carry_forward": 1,
 			"expire_carry_forwarded_leaves_after_days": 365,  # 繰り越した分は1年で消える（時効2年）
 		}).insert(ignore_permissions=True)
+	elif not frappe.db.get_value("Leave Type", PAID_LEAVE, "expire_carry_forwarded_leaves_after_days"):
+		frappe.db.set_value("Leave Type", PAID_LEAVE, "expire_carry_forwarded_leaves_after_days", 365)
 
 
 def after_install():
