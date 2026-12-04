@@ -1,6 +1,6 @@
 #!/bin/sh
 # 労務管理CRM を Docker で起動し、見本（架空）を入れて結果を確かめる: sh integration-test.sh
-# HTTPS の入口・バックアップと戻すことも確かめる。
+# HTTPS の入口・バックアップと戻すこと（壊れたバックアップで失敗したら元へ戻ることも）を確かめる。
 # 本番とぶつからないよう、別の名前（roumu-crm-test）と別の口（18080・18443）で動かし、終わったら消す。
 # 残して画面を見たいときは KEEP=1 sh integration-test.sh
 set -eu
@@ -57,21 +57,42 @@ code=$(curl -s --cacert "$ca" -o /dev/null -w '%{http_code}' -b "$cookie.https" 
 
 # バックアップと戻す: 印の記録を作る → バックアップ → 消す → 戻す → 記録がある
 mark="roumu-backup-check-$$"
-count() { $compose exec -T backend bench --site frontend execute frappe.db.count --args "[\"ToDo\", {\"description\": \"$mark\"}]" | tail -n 1 | grep -E '^[0-9]+$' || echo 0; }  # 0 件のときは何も出ない
-$compose exec -T backend bench --site frontend execute frappe.client.insert --args "[{\"doctype\": \"ToDo\", \"description\": \"$mark\"}]" >/dev/null
+count() { $compose exec -T backend bench --site frontend execute frappe.db.count --args "[\"ToDo\", {\"description\": \"${1:-$mark}\"}]" | tail -n 1 | grep -E '^[0-9]+$' || echo 0; }  # 0 件のときは何も出ない
+add_mark() { $compose exec -T backend bench --site frontend execute frappe.client.insert --args "[{\"doctype\": \"ToDo\", \"description\": \"$1\"}]" >/dev/null; }
+wait_ping() {
+  i=0
+  until curl -fsS -o /dev/null "$base/api/method/ping" 2>/dev/null; do
+    i=$((i + 1)); [ $i -gt 40 ] && fail "戻した後に開けない"
+    sleep 3
+  done
+}
+add_mark "$mark"
 [ "$(count)" = 1 ] || fail "印の記録が作れない"
 sh "$here/setup.sh" backup
 dir=$(ls -d "$ROUMU_HOME"/backups/* | tail -n 1)
 $compose exec -T backend bench --site frontend execute frappe.db.delete --args "[\"ToDo\", {\"description\": \"$mark\"}]" >/dev/null || true
 [ "$(count)" = 0 ] || fail "印の記録が消せない"
 echo 戻す | sh "$here/setup.sh" restore "$dir"
-i=0
-until curl -fsS -o /dev/null "$base/api/method/ping" 2>/dev/null; do
-  i=$((i + 1)); [ $i -gt 40 ] && fail "戻した後に開けない"
-  sleep 3
-done
+wait_ping
 got=$(count)
 [ "$got" = 1 ] && echo "ok   バックアップから戻せる" || fail "戻した後に記録が無い（$got）"
+ls -d "$ROUMU_HOME"/backups/*-before-restore >/dev/null 2>&1 && echo "ok   戻す前に今のデータを自動でバックアップする" || fail "戻す前のバックアップが無い"
+
+# 戻すのに失敗したら、置き換える前の状態に戻る: 途中で壊れる写しを作って戻す → 失敗を知らせ、直前の記録が残る
+mark2="roumu-rollback-check-$$"
+add_mark "$mark2"
+bad="$ROUMU_HOME/broken-backup"
+cp -R "$dir" "$bad"
+sql=$(ls "$bad"/*-database.sql.gz)
+gunzip -c "$sql" > "$bad/plain.sql"
+{ head -n 50 "$bad/plain.sql"; echo "THIS IS NOT SQL;"; tail -n +51 "$bad/plain.sql"; } | gzip > "$sql"
+rm -f "$bad/plain.sql"
+if echo 戻す | sh "$here/setup.sh" restore "$bad" > "$ROUMU_HOME/restore.log" 2>&1; then
+  fail "壊れたバックアップで「戻しました」になった"
+fi
+grep -q "置き換える前の状態に戻しました" "$ROUMU_HOME/restore.log" || { cat "$ROUMU_HOME/restore.log"; fail "失敗の後に元へ戻せていない"; }
+wait_ping
+[ "$(count "$mark2")" = 1 ] && [ "$(count)" = 1 ] && echo "ok   戻すのに失敗したら、置き換える前の状態に戻る" || fail "失敗の後に記録が無い"
 code=$(curl -s --cacert "$ca" -o /dev/null -w '%{http_code}' -X POST "$hbase/api/method/login" \
   -H 'Content-Type: application/json' --data-binary "@$body")
 [ "$code" = 200 ] && echo "ok   戻した後も HTTPS でログインできる" || fail "戻した後の HTTPS のログイン（$code）"
