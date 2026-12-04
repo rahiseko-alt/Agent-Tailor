@@ -17,24 +17,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 conf="${ROUMU_HOME:-$HOME/.roumu-crm}"
 secrets="$conf/secrets"
 https_conf="$conf/https-host"
-# 入れ物の名前（版）は、入れ物に入るファイル（docker/Dockerfile と apps/）の中身から決める。
+# 入れ物の名前（版）は、入れ物に入るファイルの中身から決める（docker/content-tag.sh）。
 # 中身が1文字でも変われば名前が変わり、sh setup.sh が新しく組み立てる。ROUMU_IMAGE を渡せば、その名前を使う
-sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-64; }
-content_tag() {
-  (
-    cd "$here" || exit 1
-    { echo docker/Dockerfile
-      find apps \( -name __pycache__ -o -path apps/roumu_jp/dev \) -prune -o -type f ! -name '*.pyc' ! -name .DS_Store -print
-    } | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s %s\n' "$f" "$(wc -c < "$f" | tr -d ' ')"
-      cat "$f"
-    done | sha256 | cut -c1-12
-  )
-}
+. "$here/docker/content-tag.sh"
 if [ -n "${ROUMU_IMAGE:-}" ]; then
   image="$ROUMU_IMAGE" own_image=0
 else
-  tag=$(content_tag)
+  tag=$(content_tag "$here")
   case $tag in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
     *) echo "入れ物の版を決められませんでした（sha256sum か shasum が要ります）。" >&2; exit 1 ;; esac
   image="roumu-crm:$tag" own_image=1
@@ -88,6 +77,15 @@ backup() {
   echo "中身は個人情報です。外付けのディスクなどに写すときは、鍵のかかる所に置いてください。"
 }
 
+# データベースが使えるようになるまで待つ（compose の健康の確かめが healthy になるまで。最大2分）
+wait_db() {
+  i=0
+  until [ "$(docker inspect -f '{{.State.Health.Status}}' "$project-db-1" 2>/dev/null)" = healthy ]; do
+    i=$((i + 1)); [ $i -gt 60 ] && return 1
+    sleep 2
+  done
+}
+
 # ファイルの頭が gzip の印（1f 8b）なら、暗号化されていない写し
 is_plain_gzip() { [ "$(head -c 2 "$1" | od -An -tx1 | tr -d ' \n')" = 1f8b ]; }
 
@@ -114,10 +112,10 @@ restore_from() {
   [ -n "$priv" ] && args="$args --with-private-files $rtmp/$(basename "$priv")"
   rcfg="$rtmp/$(basename "${cfg:-none}")"
   # root のパスワードは、この1回だけ渡す（動いている間の入れ物には持たせない）。
-  # 暗号化された写しのときだけ、バックアップの時の鍵で読む
+  # 暗号化された写しのときだけ、バックアップの時の鍵（Frappe の backup_encryption_key）で読む
   $compose exec -T -e DB_ROOT_PASSWORD -e ENC="$enc" -e CFG="$rcfg" backend sh -c '
     k=""
-    if [ -n "$ENC" ]; then k=$(jq -r ".encryption_key // empty" "$CFG"); [ -n "$k" ] || exit 1; fi
+    if [ -n "$ENC" ]; then k=$(jq -r ".backup_encryption_key // empty" "$CFG"); [ -n "$k" ] || exit 1; fi
     bench --site frontend restore '"$args"' ${k:+--encryption-key "$k"} --db-root-username root --db-root-password "$DB_ROOT_PASSWORD"'
   rc=$?
   # 戻せたときだけ、保存してあるパスワードなどを読めるよう、暗号の鍵をバックアップの時のものにそろえる
@@ -140,7 +138,7 @@ restore() {
   src=$(cd "$src" && pwd)
   ls "$src"/*-database.sql.gz >/dev/null 2>&1 || { echo "このフォルダにデータベースの写し（…-database.sql.gz）がありません: $src" >&2; exit 2; }
   printf '労務管理CRM（%s）の今のデータを、%s の時点に置き換えます。その後に足したデータは消えます。戻すなら「戻す」と打ってください: ' "$project" "$(basename "$src")"
-  read -r ans
+  read -r ans || ans=""
   [ "$ans" = 戻す ] || { echo "やめました。"; exit 1; }
   # 失敗したときに戻れるよう、置き換える前に今のデータを残す
   echo "置き換える前に、今のデータをバックアップします。"
@@ -149,7 +147,7 @@ restore() {
   else
     safety=""
     printf '今のデータのバックアップが取れませんでした。バックアップなしで戻すと、失敗したときに元に戻せません。それでも戻すなら「バックアップなしで戻す」と打ってください: '
-    read -r ans
+    read -r ans || ans=""
     [ "$ans" = バックアップなしで戻す ] || { echo "やめました。今のデータはそのままです。"; exit 1; }
   fi
   echo "戻しています…"
@@ -206,7 +204,7 @@ case "${1:-start}" in
   stop) COMPOSE_PROFILES=https $compose stop; echo "止めました。また動かすときは sh setup.sh"; exit ;;
   remove)
     printf '労務管理CRM（%s）のデータをすべて消します。元に戻せません。消すなら「消す」と打ってください: ' "$project"
-    read -r ans
+    read -r ans || ans=""
     [ "$ans" = 消す ] || { echo "やめました。"; exit 1; }
     COMPOSE_PROFILES=https $compose down -v; rm -f "$https_conf"
     echo "消しました。バックアップ（$conf/backups）は残っています。要らなければ、そのフォルダも消してください。"; exit ;;
@@ -220,9 +218,9 @@ fi
 running=$(docker inspect -f '{{.Config.Image}}' "$project-backend-1" 2>/dev/null || true)
 if [ -n "$running" ] && [ "$running" != "$image" ]; then
   echo "新しい版（$image）に入れ替えます。入れ替える前に、今のデータをバックアップします。"
-  if [ "$(docker inspect -f '{{.State.Running}}' "$project-backend-1" 2>/dev/null)" != true ]; then
-    $compose up -d --no-recreate backend >/dev/null
-  fi
+  # 止めてあったとき（パソコンの再起動や sh setup.sh stop のあと）は、今の版のままデータベースと backend だけを動かす
+  $compose up -d --no-recreate db redis-cache redis-queue backend >/dev/null
+  wait_db || { echo "データベースが起動しませんでした。入れ替えをやめました。今の版のままです: $compose logs db" >&2; exit 1; }
   take_backup -before-update || { echo "バックアップが取れなかったので、入れ替えをやめました。今の版のままです。" >&2; exit 1; }
 fi
 # 版が変わっていれば、入れ物を新しい版で作り直し、最初の設定（create-site）がデータの形を更新する（migrate）

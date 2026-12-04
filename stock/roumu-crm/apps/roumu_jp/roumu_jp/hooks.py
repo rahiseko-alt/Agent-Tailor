@@ -31,4 +31,9 @@ doc_events = {
 
 # 社員で絞られた職員には、顧問先の全員の勤怠をまとめた「勤怠の取り込み」を見せない（rules.kintai_import_permission）
 has_permission = {"Roumu Kintai Import": "roumu_jp.rules.kintai_import_permission"}
-permission_query_conditions = {"Roumu Kintai Import": "roumu_jp.rules.kintai_import_query"}
+permission_query_conditions = {
+	"Roumu Kintai Import": "roumu_jp.rules.kintai_import_query",
+	# 子の表を直接読まれても、親と同じ範囲しか見せない
+	"Roumu Kintai Monthly": "roumu_jp.rules.kintai_monthly_query",
+	"Roumu Kintai Finding": "roumu_jp.rules.kintai_finding_query",
+}

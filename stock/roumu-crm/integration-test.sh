@@ -76,7 +76,7 @@ echo 戻す | sh "$here/setup.sh" restore "$dir"
 wait_ping
 got=$(count)
 [ "$got" = 1 ] && echo "ok   バックアップから戻せる" || fail "戻した後に記録が無い（$got）"
-ls -d "$ROUMU_HOME"/backups/*-before-restore >/dev/null 2>&1 && echo "ok   戻す前に今のデータを自動でバックアップする" || fail "戻す前のバックアップが無い"
+ls "$ROUMU_HOME"/backups/*-before-restore/*-database.sql.gz >/dev/null 2>&1 && echo "ok   戻す前に今のデータを自動でバックアップする（データベースの写しがある）" || fail "戻す前のバックアップが無いか、中身が無い"
 
 # 戻すのに失敗したら、置き換える前の状態に戻る: 途中で壊れる写しを作って戻す → 失敗を知らせ、直前の記録が残る
 mark2="roumu-rollback-check-$$"
@@ -96,4 +96,19 @@ wait_ping
 code=$(curl -s --cacert "$ca" -o /dev/null -w '%{http_code}' -X POST "$hbase/api/method/login" \
   -H 'Content-Type: application/json' --data-binary "@$body")
 [ "$code" = 200 ] && echo "ok   戻した後も HTTPS でログインできる" || fail "戻した後の HTTPS のログイン（$code）"
+
+# 止めてある状態から新しい版に入れ替える（パソコンの再起動や sh setup.sh stop のあとを想定）:
+# 入れ替える前にバックアップを取り、新しい版で動き、データが残る
+sh "$here/setup.sh" stop >/dev/null
+cur=$(docker inspect -f '{{.Config.Image}}' "$ROUMU_PROJECT-backend-1")
+next="roumu-crm-update-test:$$"
+docker tag "$cur" "$next"
+ROUMU_IMAGE="$next" ROUMU_SKIP_BUILD=1 sh "$here/setup.sh" > "$ROUMU_HOME/update.log" 2>&1 || { cat "$ROUMU_HOME/update.log"; docker rmi "$next" >/dev/null 2>&1 || true; fail "止めてある状態から入れ替えられない"; }
+upd=$(ls -d "$ROUMU_HOME"/backups/*-before-update 2>/dev/null | tail -n 1)
+[ -n "$upd" ] && ls "$upd"/*-database.sql.gz >/dev/null 2>&1 && echo "ok   入れ替える前に、今のデータをバックアップする" || fail "入れ替える前のバックアップが無い"
+[ "$(docker inspect -f '{{.Config.Image}}' "$ROUMU_PROJECT-backend-1")" = "$next" ] && echo "ok   入れ替えたあと新しい版で動く" || fail "新しい版で動いていない"
+wait_ping
+[ "$(count "$mark2")" = 1 ] && echo "ok   入れ替えてもデータが残る" || fail "入れ替えたあとに記録が無い"
+# 試しの版の名前は、入れ物を消してから消す（データは終わりの片づけで消える）
+[ "${KEEP:-0}" = 1 ] || { COMPOSE_PROFILES=https $compose down >/dev/null 2>&1; docker rmi "$next" >/dev/null 2>&1 || true; }
 echo "画面まで、すべて合格"

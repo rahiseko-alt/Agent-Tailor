@@ -47,6 +47,33 @@ def kintai_import_query(user=None):
 	return "1=0" if employee_restricted(user) else ""
 
 
+def kintai_child_query(user=None, doctype=None):
+	"""勤怠の取り込みの子の表（月別集計・要確認）を、親を通さず直接読まれたときの絞り込み。
+
+	Frappe は子の表を直接読むとき、親の画面単位の権限しか確かめず、親の絞り込み（会社のユーザー権限や
+	permission_query_conditions）をかけない。そのため、ここで親と同じ絞り込みをかける。
+	"""
+	from frappe.permissions import get_user_permissions
+
+	user = user or frappe.session.user
+	if employee_restricted(user):
+		return "1=0"
+	companies = [p.get("doc") for p in get_user_permissions(user).get("Company", [])]
+	if not companies:
+		return ""
+	table = "`tab%s`" % (doctype or "Roumu Kintai Monthly")
+	return "%s.parent in (select name from `tabRoumu Kintai Import` where company in (%s))" % (
+		table, ", ".join(frappe.db.escape(c) for c in companies))
+
+
+def kintai_monthly_query(user=None):
+	return kintai_child_query(user, "Roumu Kintai Monthly")
+
+
+def kintai_finding_query(user=None):
+	return kintai_child_query(user, "Roumu Kintai Finding")
+
+
 def kintai_rules(company):
 	c = frappe.get_cached_doc("Company", company)
 	hours = c.get("roumu_prescribed_hours") or 8

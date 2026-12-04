@@ -186,6 +186,19 @@ def _kintai_code_unique(check):
 	check(ok, "同じ顧問先で勤怠の社員番号が重なる社員は保存できない")
 
 
+def _child_rows(company_of_parent=None):
+	"""子の表（月別集計）を、親を通さずに直接読む（frappe.client.get_list と同じ道）。読めなければ []。"""
+	try:
+		rows = frappe.get_list("Roumu Kintai Monthly", fields=["parent", "person"], parent_doctype="Roumu Kintai Import",
+							   limit_page_length=0)
+	except frappe.PermissionError:
+		return []
+	if company_of_parent:
+		mine = set(frappe.get_all("Roumu Kintai Import", {"company": company_of_parent}, pluck="name"))
+		rows = [r for r in rows if r.parent in mine]
+	return rows
+
+
 def _employee_permission(check, s36):
 	"""社員で絞られた職員は、36協定チェックで見てよい社員の行だけを見て、勤怠の取り込みは開けない。"""
 	from roumu_jp.demo import CLIENT
@@ -201,6 +214,7 @@ def _employee_permission(check, s36):
 							"apply_to_all_doctypes": 1}).insert(ignore_permissions=True)
 	frappe.db.commit()
 	imp = frappe.get_all("Roumu Kintai Import", {"company": CLIENT}, pluck="name", limit=1)
+	check(bool(_child_rows(CLIENT)), "絞られていない人は、勤怠の月別集計（子の表）を直接読める（下の検査の前提）")
 	frappe.set_user(staff)
 	try:
 		_, rows = s36({"company": CLIENT})
@@ -209,6 +223,7 @@ def _employee_permission(check, s36):
 		check(bool(imp) and not frappe.has_permission("Roumu Kintai Import", "read", doc=imp[0])
 			  and not frappe.get_list("Roumu Kintai Import", {"company": CLIENT}),
 			  "社員で絞られた職員は、全員の勤怠をまとめた取り込みを開けない")
+		check(not _child_rows(), "社員で絞られた職員は、勤怠の月別集計（子の表）を直接読んでも見られない")
 	finally:
 		frappe.set_user("Administrator")
 
@@ -246,5 +261,6 @@ def _permission(check, yk, s36):
 			ok = False
 			print(e)
 		check(ok, "絞られた職員も、許された顧問先（%s）の表は見られる" % other[0])
+		check(not _child_rows(CLIENT), "絞られた職員は、ほかの顧問先の勤怠の月別集計（子の表）を直接読んでも見られない")
 	finally:
 		frappe.set_user("Administrator")
