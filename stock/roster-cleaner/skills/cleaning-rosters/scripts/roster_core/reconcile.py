@@ -190,10 +190,11 @@ def _add_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, thresho
 
 def _add_case_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, key_cols):
     """片方だけの行のうち、もう片方に大文字小文字だけが違う相手があるものに書き添える（番号は区別して比べるため）。"""
-    folded = {"a": {}, "b": {}}
-    for pos, side, n in pending:
-        k = (keys_a if side == "a" else keys_b)[n]
-        folded[side].setdefault(tuple(p.casefold() for p in k), []).append(n)
+    folded = {"a": {}, "b": {}}  # もう片方の、突き合わせられた行も含むすべての行
+    for side, keys in (("a", keys_a), ("b", keys_b)):
+        for n, k in keys.items():
+            if k is not None:
+                folded[side].setdefault(tuple(p.casefold() for p in k), []).append(n)
     for pos, side, n in pending:
         k = (keys_a if side == "a" else keys_b)[n]
         other_side, other = ("b", label_b) if side == "a" else ("a", label_a)

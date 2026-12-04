@@ -41,6 +41,7 @@ _TRANSLATE = [
     (r"argument (.+?): invalid (\w+) value: (.*)", r"\1 の値 \3 が読めません"),
     (r"argument (.+?): not allowed with argument (.*)", r"\1 と \2 は一緒に使えません"),
     (r"ambiguous option: (.*?) could match (.*)", r"\1 がどの指定か決まりません（候補: \2）"),
+    (r"argument (.+?): (.*)", r"\1: \2"),
 ]
 
 
@@ -72,14 +73,26 @@ ADDRESS_CHOICES = {"そのまま": "keep", "ハイフン": "hyphen"}
 TYPE_HELP = "・".join(dict.fromkeys(TYPE_LABELS.values()))
 
 
+def _not_negative(convert, unit):
+    def check(text):
+        try:
+            v = convert(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError("値 %s が読めません（0 以上の%sで書いてください）" % (text, unit))
+        if v < 0:
+            raise argparse.ArgumentTypeError("値 %s は使えません。0 以上の%sで書いてください（0 は上限なし）" % (text, unit))
+        return v
+    return check
+
+
 def _common(p, out=True):
     p.add_argument("--header-row", type=int, default=1, metavar="行",
                    help="見出しがある行の番号（ふつうは 1。上に表題の行があるときに使う）")
     p.add_argument("--in-encoding", metavar="文字コード",
                    help="読み込む文字コード（ふつうは自動で見分けるので不要。utf-8・cp932・utf-16・euc-jp）")
-    p.add_argument("--max-rows", type=int, default=MAX_ROWS, metavar="行数",
+    p.add_argument("--max-rows", type=_not_negative(int, "整数"), default=MAX_ROWS, metavar="行数",
                    help="読み込むデータの行数の上限（ふつうは %d。0 で上限なし）" % MAX_ROWS)
-    p.add_argument("--max-mb", type=float, default=MAX_MB, metavar="MB",
+    p.add_argument("--max-mb", type=_not_negative(float, "数"), default=MAX_MB, metavar="MB",
                    help="読み込むファイルの大きさの上限（ふつうは %d MB。0 で上限なし）" % MAX_MB)
     if out:
         p.add_argument("--out-dir", metavar="フォルダ", help="書き出す先（ふつうは元のファイルと同じフォルダ）")
