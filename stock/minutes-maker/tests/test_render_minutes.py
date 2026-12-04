@@ -224,6 +224,35 @@ class UnknownsTest(unittest.TestCase):
         self.assertIn("決定事項「広告は出さない」: 出典がありません", md)
         self.assertIn("| 1 | 見積書 | 山田 太郎 |", md)
 
+    def test_full_minutes_use_meeting_end_for_last_utterance(self):
+        # 外部レビュー（2026-12-04）: 議事録を作る道（render_minutes.py）でも、宿題一覧だけの道（tasks_to_csv.py）と同じく
+        # JSON の時刻から分かる会議の終わりを使う。既定の「最後の発言から10分」で決めつけない
+        transcript = self.dir / "t.jsonl"
+        transcript.write_text(json.dumps({"time": "00:01:00", "speaker": "山田 太郎", "text": "見積もりは私が出します"},
+                                         ensure_ascii=False) + "\n", encoding="utf-8")
+        data = {"title": "定例", "date": "2026-12-03", "time": "10:00〜11:00", "participants": ["山田 太郎"],
+                "decisions": [{"text": "価格は3,980円", "source": "00:30:00 山田 太郎"},
+                              {"text": "発売は1月", "source": "01:10:00 山田 太郎"}],
+                "tasks": [{"task": "見積書", "owner": "山田 太郎", "due": "12/5", "source": "00:30:00 山田 太郎"}]}
+        _, md = self.render(data, "--transcript", transcript)
+        # 始まりから30分は、会議の終わり（60分）より前なので通す（10分の既定なら要確認になってしまう）
+        self.assertNotIn("出典「00:30:00 山田 太郎」", md)
+        self.assertNotIn("10分", md)
+        self.assertIn("| 1 | 見積書 | 山田 太郎 |", md)
+        # 会議の終わりより後の出典は、会議の終わりを理由に要確認にする
+        self.assertIn("決定事項「発売は1月」: 出典「01:10:00 山田 太郎」の時刻が会議の終わり（始まりから60分）より後", md)
+        csv_text = next(self.dir.glob("*_宿題一覧.csv")).read_text(encoding="utf-8-sig")
+        self.assertNotIn("出典", csv_text.splitlines()[1])
+
+        # 比べるため: 時刻が無ければ既定の10分で見る（同じ出典が要確認になる）
+        for f in self.dir.glob("*_議事録.md"):
+            f.unlink()
+        for f in self.dir.glob("*_宿題一覧.csv"):
+            f.unlink()
+        data.pop("time")
+        _, md = self.render(data, "--transcript", transcript)
+        self.assertIn("出典「00:30:00 山田 太郎」の時刻が最後の発言の始まりから10分より後", md)
+
     def test_owner_same_surname_other_person_flagged(self):
         # 外部レビュー1: 話者「田中 太郎」と担当「田中 花子」は別の人
         transcript = self.dir / "t.jsonl"

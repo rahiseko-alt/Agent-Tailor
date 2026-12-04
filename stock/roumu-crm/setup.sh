@@ -5,17 +5,29 @@
 #   sh setup.sh https off       HTTPS の入口をやめる（このパソコンからだけ開ける形に戻す）
 #   sh setup.sh cert            職員のパソコンに入れる証明書（ルート証明書）を取り出す
 #   sh setup.sh backup          バックアップを取る（~/.roumu-crm/backups/<日時>/）
-#   sh setup.sh restore <フォルダ>  バックアップから戻す（確かめてから戻す。今のデータは置き換わる）
+#   sh setup.sh restore <フォルダ>  バックアップから戻す（確かめてから戻す。戻す前に今のデータを自動でバックアップし、失敗したらそこへ戻す）
 #   sh setup.sh stop            止める（データは残る。また動かすときは sh setup.sh）
 #   sh setup.sh remove          データごと消す（確かめてから消す。元に戻せない）
-# 要るもの: Docker（Docker Desktop など）。初回は組み立てに 15〜30 分ほどかかる。
+# 新しい版に入れ替えるときも sh setup.sh を打つ。中身が変わっていれば自動で組み立て直し、
+# 入れ替える前に今のデータをバックアップしてから、新しい版で動かす（データの形の更新 migrate も自動）。
+# 要るもの: Docker（Docker Desktop など）。初回と更新のあとは、組み立てに 15〜30 分ほどかかる。
 # パスワードはその場で作り、このフォルダの外（~/.roumu-crm/secrets）に保存する。
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 conf="${ROUMU_HOME:-$HOME/.roumu-crm}"
 secrets="$conf/secrets"
 https_conf="$conf/https-host"
-image="${ROUMU_IMAGE:-roumu-crm:1.0.0}"
+# 入れ物の名前（版）は、入れ物に入るファイルの中身から決める（docker/content-tag.sh）。
+# 中身が1文字でも変われば名前が変わり、sh setup.sh が新しく組み立てる。ROUMU_IMAGE を渡せば、その名前を使う
+. "$here/docker/content-tag.sh"
+if [ -n "${ROUMU_IMAGE:-}" ]; then
+  image="$ROUMU_IMAGE" own_image=0
+else
+  tag=$(content_tag "$here")
+  case $tag in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+    *) echo "入れ物の版を決められませんでした（sha256sum か shasum が要ります）。" >&2; exit 1 ;; esac
+  image="roumu-crm:$tag" own_image=1
+fi
 port="${ROUMU_PORT:-8080}"
 https_port="${ROUMU_HTTPS_PORT:-8443}"
 project="${ROUMU_PROJECT:-roumu-crm}"
@@ -46,54 +58,116 @@ use_https() {
 if [ -s "$https_conf" ]; then use_https "$(cat "$https_conf")"; fi
 
 # 入口（backend）の中の場所と、このパソコンの場所を tar でやり取りする（持ち主と権限をくずさない）
-backup() {
+# バックアップを取る。うまくいけば 0 を返し、取った場所を dest に入れる。$1 はフォルダ名の後ろに付ける印
+take_backup() {
   stamp=$(date +%Y%m%d-%H%M%S)
-  dest="$conf/backups/$stamp"
+  dest="$conf/backups/$stamp${1:-}"
   tmp="/tmp/roumu-backup-$stamp"
   echo "バックアップを取っています…"
-  $compose exec -T backend bench --site frontend backup --with-files --backup-path "$tmp" >/dev/null
-  (umask 077; mkdir -p "$dest")
-  $compose exec -T backend tar -C "$tmp" -cf - . | (umask 077; tar -C "$dest" -xf -)
+  $compose exec -T backend bench --site frontend backup --with-files --backup-path "$tmp" >/dev/null || return 1
+  (umask 077; mkdir -p "$dest") || return 1
+  $compose exec -T backend tar -C "$tmp" -cf - . | (umask 077; tar -C "$dest" -xf -) || return 1
   $compose exec -T backend rm -rf "$tmp"
   chmod -R go-rwx "$conf/backups"
-  ls "$dest"/*-database.sql.gz >/dev/null 2>&1 || { echo "バックアップに失敗しました（データベースの写しがありません）: $dest" >&2; exit 1; }
+  ls "$dest"/*-database.sql.gz >/dev/null 2>&1 || { echo "バックアップに失敗しました（データベースの写しがありません）: $dest" >&2; return 1; }
   echo "バックアップを取りました: $dest"
+}
+backup() {
+  take_backup || { echo "バックアップに失敗しました。sh setup.sh で起動しているか確かめてください。" >&2; exit 1; }
   echo "中身は個人情報です。外付けのディスクなどに写すときは、鍵のかかる所に置いてください。"
+}
+
+# データベースが使えるようになるまで待つ（compose の健康の確かめが healthy になるまで。最大2分）
+wait_db() {
+  i=0
+  until [ "$(docker inspect -f '{{.State.Health.Status}}' "$project-db-1" 2>/dev/null)" = healthy ]; do
+    i=$((i + 1)); [ $i -gt 60 ] && return 1
+    sleep 2
+  done
+}
+
+# ファイルの頭が gzip の印（1f 8b）なら、暗号化されていない写し
+is_plain_gzip() { [ "$(head -c 2 "$1" | od -An -tx1 | tr -d ' \n')" = 1f8b ]; }
+
+# $1 のバックアップでデータを置き換える。うまくいけば 0 を返す（失敗しても途中で止めない）
+restore_from() {
+  from="$1"
+  db=$(ls "$from"/*-database.sql.gz 2>/dev/null | tail -n 1)
+  [ -n "$db" ] || { echo "データベースの写し（…-database.sql.gz）がありません: $from" >&2; return 1; }
+  pub=$(ls "$from"/*-files.tar 2>/dev/null | grep -v private-files | tail -n 1 || true)
+  priv=$(ls "$from"/*-private-files.tar 2>/dev/null | tail -n 1 || true)
+  cfg=$(ls "$from"/*-site_config_backup.json 2>/dev/null | tail -n 1 || true)
+  enc=""
+  if ! is_plain_gzip "$db"; then
+    [ -n "$cfg" ] || { echo "暗号化されたバックアップですが、鍵の入ったファイル（…-site_config_backup.json）がありません: $from" >&2; return 1; }
+    enc=1
+  fi
+  rtmp="/tmp/roumu-restore-$$-$(date +%s)"
+  $compose exec -T backend mkdir -p "$rtmp" || return 1
+  if ! tar -C "$from" -cf - . | $compose exec -T backend tar -C "$rtmp" -xf -; then
+    $compose exec -T backend rm -rf "$rtmp"; return 1
+  fi
+  args="$rtmp/$(basename "$db")"
+  [ -n "$pub" ] && args="$args --with-public-files $rtmp/$(basename "$pub")"
+  [ -n "$priv" ] && args="$args --with-private-files $rtmp/$(basename "$priv")"
+  rcfg="$rtmp/$(basename "${cfg:-none}")"
+  # root のパスワードは、この1回だけ渡す（動いている間の入れ物には持たせない）。
+  # 暗号化された写しのときだけ、バックアップの時の鍵（Frappe の backup_encryption_key）で読む
+  $compose exec -T -e DB_ROOT_PASSWORD -e ENC="$enc" -e CFG="$rcfg" backend sh -c '
+    k=""
+    if [ -n "$ENC" ]; then k=$(jq -r ".backup_encryption_key // empty" "$CFG"); [ -n "$k" ] || exit 1; fi
+    bench --site frontend restore '"$args"' ${k:+--encryption-key "$k"} --db-root-username root --db-root-password "$DB_ROOT_PASSWORD"'
+  rc=$?
+  # 戻せたときだけ、保存してあるパスワードなどを読めるよう、暗号の鍵をバックアップの時のものにそろえる
+  if [ $rc = 0 ] && [ -n "$cfg" ]; then
+    $compose exec -T -e CFG="$rcfg" backend sh -c 'key=$(jq -r ".encryption_key // empty" "$CFG"); [ -z "$key" ] || bench --site frontend set-config encryption_key "$key" >/dev/null' || rc=1
+  fi
+  [ $rc = 0 ] && { $compose exec -T backend bench --site frontend migrate >/dev/null || rc=1; }
+  $compose exec -T backend rm -rf "$rtmp"
+  $compose exec -T backend bench --site frontend clear-cache >/dev/null 2>&1 || true
+  # 入れ物を立て直す（frontend は backend の場所を覚え直す）
+  $compose restart backend queue-short queue-long scheduler websocket >/dev/null 2>&1 || true
+  $compose restart frontend >/dev/null 2>&1 || true
+  [ -z "${ROUMU_HOST:-}" ] || $compose restart caddy >/dev/null 2>&1 || true
+  return $rc
 }
 
 restore() {
   src="${1:-}"
   [ -n "$src" ] && [ -d "$src" ] || { echo "戻すバックアップのフォルダを指定してください。例: sh setup.sh restore $conf/backups/20261204-090000" >&2; exit 2; }
-  db=$(ls "$src"/*-database.sql.gz 2>/dev/null | tail -n 1)
-  [ -n "$db" ] || { echo "このフォルダにデータベースの写し（…-database.sql.gz）がありません: $src" >&2; exit 2; }
-  pub=$(ls "$src"/*-files.tar 2>/dev/null | grep -v private-files | tail -n 1 || true)
-  priv=$(ls "$src"/*-private-files.tar 2>/dev/null | tail -n 1 || true)
-  cfg=$(ls "$src"/*-site_config_backup.json 2>/dev/null | tail -n 1 || true)
+  src=$(cd "$src" && pwd)
+  ls "$src"/*-database.sql.gz >/dev/null 2>&1 || { echo "このフォルダにデータベースの写し（…-database.sql.gz）がありません: $src" >&2; exit 2; }
   printf '労務管理CRM（%s）の今のデータを、%s の時点に置き換えます。その後に足したデータは消えます。戻すなら「戻す」と打ってください: ' "$project" "$(basename "$src")"
-  read -r ans
+  read -r ans || ans=""
   [ "$ans" = 戻す ] || { echo "やめました。"; exit 1; }
-  tmp="/tmp/roumu-restore-$$"
-  $compose exec -T backend mkdir -p "$tmp"
-  tar -C "$src" -cf - . | $compose exec -T backend tar -C "$tmp" -xf -
-  args="$tmp/$(basename "$db")"
-  [ -n "$pub" ] && args="$args --with-public-files $tmp/$(basename "$pub")"
-  [ -n "$priv" ] && args="$args --with-private-files $tmp/$(basename "$priv")"
-  # 保存してあるパスワードなどを読めるよう、暗号の鍵をバックアップの時のものにそろえる
-  if [ -n "$cfg" ]; then
-    $compose exec -T backend sh -c "key=\$(jq -r '.encryption_key // empty' '$tmp/$(basename "$cfg")'); [ -z \"\$key\" ] || bench --site frontend set-config encryption_key \"\$key\" >/dev/null"
+  # 失敗したときに戻れるよう、置き換える前に今のデータを残す
+  echo "置き換える前に、今のデータをバックアップします。"
+  if take_backup -before-restore; then
+    safety="$dest"
+  else
+    safety=""
+    printf '今のデータのバックアップが取れませんでした。バックアップなしで戻すと、失敗したときに元に戻せません。それでも戻すなら「バックアップなしで戻す」と打ってください: '
+    read -r ans || ans=""
+    [ "$ans" = バックアップなしで戻す ] || { echo "やめました。今のデータはそのままです。"; exit 1; }
   fi
   echo "戻しています…"
-  # root のパスワードは、この1回だけ渡す（動いている間の入れ物には持たせない）
-  $compose exec -T -e DB_ROOT_PASSWORD backend sh -c "bench --site frontend restore $args --db-root-username root --db-root-password \"\$DB_ROOT_PASSWORD\"" \
-    || { $compose exec -T backend rm -rf "$tmp"; echo "戻すのに失敗しました。" >&2; exit 1; }
-  $compose exec -T backend rm -rf "$tmp"
-  $compose exec -T backend bench --site frontend migrate >/dev/null
-  $compose exec -T backend bench --site frontend clear-cache >/dev/null
-  # 入れ物を立て直す（frontend は backend の場所を覚え直す）
-  $compose restart backend queue-short queue-long scheduler websocket >/dev/null 2>&1
-  $compose restart frontend >/dev/null 2>&1
-  [ -z "${ROUMU_HOST:-}" ] || $compose restart caddy >/dev/null 2>&1
-  echo "戻しました（$(basename "$src") の時点）。"
+  if restore_from "$src"; then
+    echo "戻しました（$(basename "$src") の時点）。"
+    [ -z "$safety" ] || echo "置き換える前のデータは $safety に残してあります。要らなくなったら、そのフォルダを消してください。"
+    return 0
+  fi
+  echo "" >&2
+  echo "戻すのに失敗しました（$src）。" >&2
+  [ -n "$safety" ] || { echo "置き換える前のバックアップが無いため、元に戻せません。ほかのバックアップから sh setup.sh restore で戻してください。" >&2; exit 1; }
+  echo "置き換える前のデータ（$safety）に戻しています…" >&2
+  if restore_from "$safety"; then
+    echo "置き換える前の状態に戻しました。データは変わっていません。" >&2
+    echo "使おうとしたバックアップ（$src）は、壊れているか、この版では読めない可能性があります。" >&2
+  else
+    echo "置き換える前の状態にも戻せませんでした。置き換える前のデータは $safety に残っています。" >&2
+    echo "Docker が動いているか確かめてから、次を打ってください: sh setup.sh restore $safety" >&2
+  fi
+  exit 1
 }
 
 case "${1:-start}" in
@@ -130,16 +204,26 @@ case "${1:-start}" in
   stop) COMPOSE_PROFILES=https $compose stop; echo "止めました。また動かすときは sh setup.sh"; exit ;;
   remove)
     printf '労務管理CRM（%s）のデータをすべて消します。元に戻せません。消すなら「消す」と打ってください: ' "$project"
-    read -r ans
+    read -r ans || ans=""
     [ "$ans" = 消す ] || { echo "やめました。"; exit 1; }
     COMPOSE_PROFILES=https $compose down -v; rm -f "$https_conf"
     echo "消しました。バックアップ（$conf/backups）は残っています。要らなければ、そのフォルダも消してください。"; exit ;;
   *) echo "使い方: sh setup.sh [demo|https|cert|backup|restore <フォルダ>|stop|remove]" >&2; exit 2 ;;
 esac
 if [ "${ROUMU_SKIP_BUILD:-0}" != 1 ] && ! docker image inspect "$image" >/dev/null 2>&1; then
-  echo "組み立てています（初回だけ。15〜30 分ほど）…"
-  docker build ${ROUMU_BUILD_ARGS:-} -t "$image" -f "$here/docker/Dockerfile" "$here"
+  echo "組み立てています（初回と、新しい版に入れ替えたあとだけ。15〜30 分ほど）…"
+  docker build ${ROUMU_BUILD_ARGS:-} --label roumu-crm.built-by=setup.sh -t "$image" -f "$here/docker/Dockerfile" "$here"
 fi
+# 動いている版と違う版で起動するときは、入れ替える前に今のデータをバックアップする
+running=$(docker inspect -f '{{.Config.Image}}' "$project-backend-1" 2>/dev/null || true)
+if [ -n "$running" ] && [ "$running" != "$image" ]; then
+  echo "新しい版（$image）に入れ替えます。入れ替える前に、今のデータをバックアップします。"
+  # 止めてあったとき（パソコンの再起動や sh setup.sh stop のあと）は、今の版のままデータベースと backend だけを動かす
+  $compose up -d --no-recreate db redis-cache redis-queue backend >/dev/null
+  wait_db || { echo "データベースが起動しませんでした。入れ替えをやめました。今の版のままです: $compose logs db" >&2; exit 1; }
+  take_backup -before-update || { echo "バックアップが取れなかったので、入れ替えをやめました。今の版のままです。" >&2; exit 1; }
+fi
+# 版が変わっていれば、入れ物を新しい版で作り直し、最初の設定（create-site）がデータの形を更新する（migrate）
 $compose up -d
 echo "最初の設定を待っています（初回は 5〜10 分ほど）…"
 i=0
@@ -157,6 +241,11 @@ until curl -fsS -o /dev/null "http://localhost:$port/api/method/ping" 2>/dev/nul
   i=$((i + 1)); [ $i -gt 100 ] && { echo "画面が開きません: $compose logs frontend" >&2; exit 1; }
   sleep 3
 done
+# setup.sh が組み立てた古い版は、どの入れ物も使っていなければ消す（使っているものは docker が消さない）
+if [ "$own_image" = 1 ]; then
+  docker image ls --filter label=roumu-crm.built-by=setup.sh --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
+    | grep -vx "$image" | grep -v '<none>' | while IFS= read -r old; do docker rmi "$old" >/dev/null 2>&1 || true; done
+fi
 echo ""
 echo "起動しました。このパソコンのブラウザで開いてください: http://localhost:$port/desk/roumu"
 if [ -n "${ROUMU_HOST:-}" ]; then

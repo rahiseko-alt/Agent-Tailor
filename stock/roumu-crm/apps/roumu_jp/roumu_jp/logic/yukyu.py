@@ -90,11 +90,13 @@ def periods(grant_list):
     return cur, prev
 
 
-def clip_to_period(apps, start, end, count_days=None):
+def clip_to_period(apps, start, end, count_days=None, estimated=None):
     """承認済みの休暇 [(始まり, 終わり, 日数)] のうち、期間 start〜end に入る部分だけを返す。
 
     期間（付与日〜次の付与日の前日）をまたぐ休暇は、count_days(始まり, 終わり) で期間の中の日数を数える
     （休日を除く数え方を渡す）。渡さないか数えられないときは暦の日数の割合で、0.5日単位で切り捨てる。
+    暦の割合は休日の位置によって多くも少なくもなるため、estimated（リスト）を渡すと推定した休暇 (始まり, 終わり) を足す。
+    推定を含む結果で年5日の達成を決めてはいけない（呼ぶ側で「要確認」にする）。
     """
     out = []
     for f, t, days in apps:
@@ -108,15 +110,18 @@ def clip_to_period(apps, start, end, count_days=None):
         n = count_days(lo, hi) if count_days else None
         if n is None:
             n = math.floor(days * ((hi - lo).days + 1) / ((t - f).days + 1) * 2) / 2
+            if estimated is not None:
+                estimated.append((f, t))
         out.append((lo, hi, min(max(float(n), 0), days)))
     return out
 
 
-def split_taken(apps, as_of, count_days=None):
+def split_taken(apps, as_of, count_days=None, estimated=None):
     """承認済みの休暇 [(始まり, 終わり, 日数)] を、基準日までに取った日数と、基準日より後の予定の日数に分ける。
 
     基準日をまたぐ休暇は、count_days(始まり, 基準日) で基準日までの日数を数える（休日を除く数え方を渡す）。
-    渡さないときは暦の日数の割合で分け、0.5日単位で切り捨てる（取った日を多く見積もらない）。
+    渡さないか数えられないときは暦の日数の割合で分け、0.5日単位で切り捨てる。休日の位置によっては多く見積もることもあるため、
+    estimated（リスト）を渡すと推定した休暇 (始まり, 終わり) を足す（呼ぶ側で「要確認」にする）。
     """
     taken = planned = 0
     for start, end, days in apps:
@@ -131,10 +136,48 @@ def split_taken(apps, as_of, count_days=None):
                 part = float(part)
             else:
                 part = math.floor(days * ((as_of - start).days + 1) / ((end - start).days + 1) * 2) / 2
+                if estimated is not None:
+                    estimated.append((start, end))
             part = min(max(part, 0), days)
             taken += part
             planned += days - part
     return _clean(taken), _clean(planned)
+
+
+# 過去の期間をさかのぼって確かめる年数（年次有給休暇管理簿の保存期間は5年。経過措置で当分は3年）
+PAST_YEARS = 5
+
+
+def past_periods(grant_list, today, years=PAST_YEARS):
+    """直近より前の付与のうち、期間の終わりが today の years 年前より後のもの [(付与日, 日数, 期間の終わり)]（新しい順）。"""
+    since = add_months(today, -12 * years)
+    out = []
+    for g in reversed(grant_list[:-1]):
+        end = add_months(g[0], 12) - _dt.timedelta(days=1)
+        if end < since:
+            break
+        out.append((g[0], g[1], end))
+    return out
+
+
+def past_summary(items, today):
+    """過去の期間の年5日を1つの文にまとめる。items: [(付与日, 付与日数, 取得日数, 推定あり)]（新しい順。先頭が1つ前の期間）。
+
+    未達の期間と、休日を除いて数えられない休暇があって決められない期間を出す。どちらも無ければ空。
+    """
+    parts = []
+    for k, (gd, granted, taken, estimated) in enumerate(items):
+        name = "前の期間" if k == 0 else "%s付与の期間" % gd.isoformat()
+        status, _, _ = five_day_check(gd, granted, taken, today)
+        if status == "対象外":
+            continue
+        if estimated and status != "達成":
+            parts.append("%s 要確認（休日を除いて数えられない休暇あり。推定%s日／5日）" % (name, _num(taken)))
+        elif estimated:
+            parts.append("%s 要確認（休日を除いて数えられない休暇あり。推定では達成）" % name)
+        elif status.startswith("未達"):
+            parts.append("%s 未達（%s日／5日）" % (name, _num(taken)))
+    return "／".join(parts)
 
 
 def previous_status(grant_date, granted_days, taken_days, today):

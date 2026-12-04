@@ -3,7 +3,7 @@ import frappe
 from frappe.utils import add_months, add_days, getdate
 
 from roumu_jp.logic import kintai, saburoku
-from roumu_jp.rules import agreement, require_company
+from roumu_jp.rules import agreement, require_company, visible_employees
 
 INCOMPLETE = "勤怠に欠けがあるため要確認（打刻漏れ・読めない行 %d 件。この月の時間は実際より少ないかもしれません）"
 
@@ -23,6 +23,9 @@ def execute(filters=None):
 		from `tabRoumu Kintai Monthly` m join `tabRoumu Kintai Import` i on i.name = m.parent
 		where i.company = %s and i.status != '下書き' and m.period_end between %s and %s
 		order by i.modified""", (filters.company, add_months(start, -5), end), as_dict=True)
+	vis = visible_employees(filters.company)
+	if vis is not None:  # 社員で絞られた職員には、見てよい社員の行だけ（台帳に結び付かない行は出さない）
+		rows = [r for r in rows if r.employee in vis]
 	latest, dup = {}, set()
 	for r in rows:  # 同じ人・同じ期間が何回も取り込まれたら、新しい方を使う（「注意」に出す）
 		# 台帳の社員に結び付いた行は社員でまとめる（CSV の書き方が「氏名だけ」から「社員番号あり」に変わっても同じ人として数える）
@@ -71,8 +74,8 @@ def execute(filters=None):
 
 
 def _month(m):
-	"""(ラベル, 時間外, 休日労働, 期間の終わり)。期間の終わりで、取り込みの無い月を見分ける。"""
-	return (str(m.period_end), m.ot_minutes, m.holiday_minutes, getdate(m.period_end))
+	"""(ラベル, 時間外, 休日労働, 期間の終わり, 欠けの数)。期間の終わりで、取り込みの無い月を見分ける。"""
+	return (str(m.period_end), m.ot_minutes, m.holiday_minutes, getdate(m.period_end), m.incomplete or 0)
 
 
 def columns():

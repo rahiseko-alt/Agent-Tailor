@@ -26,7 +26,7 @@ from _common import (  # noqa: E402
 from normalize_deadline import normalize  # noqa: E402
 from tasks_to_csv import (  # noqa: E402
     bare_name, build_rows, check_owners, check_sources, dates_from_minutes, extract_tasks, load_json, load_utterances,
-    names_from, rows_to_csv, source_problem, speakers_and_body, squash,
+    meeting_length_seconds, names_from, rows_to_csv, source_problem, speakers_and_body, squash,
 )
 
 UNSURE = "【要確認】"
@@ -214,11 +214,14 @@ def check_against_transcript(data: dict, rows: list, path: str) -> list:
     utterances = load_utterances(path)
     speakers, body = speakers_and_body(utterances)
     check_owners(rows, speakers, body, names_from(get_field(data, "participants")))
-    check_sources(rows, utterances)
+    # 会議の終わり（JSON の時刻「10:00〜11:00」など）が分かれば、最後の発言はそこまでとみなす（tasks_to_csv.py と同じ）
+    meeting_end = meeting_length_seconds(data)
+    check_sources(rows, utterances, meeting_end)
     findings = []
     for item in all_decisions(data):
         text = _text(get_field(item, "text")) if isinstance(item, dict) else _text(item)
-        problem = source_problem(_text(get_field(item, "source")) if isinstance(item, dict) else "", utterances)
+        problem = source_problem(_text(get_field(item, "source")) if isinstance(item, dict) else "", utterances,
+                                 meeting_end)
         if problem:
             findings.append(f"決定事項「{text}」: {problem}")
     participants = squash(_text(get_field(data, "participants")))

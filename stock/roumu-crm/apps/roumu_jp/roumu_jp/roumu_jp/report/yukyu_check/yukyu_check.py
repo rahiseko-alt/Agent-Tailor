@@ -34,14 +34,43 @@ def _taken(employee, lt, start, end, as_of):
 	"""期間 start〜end の中で、基準日までに取った日数と、基準日より後の予定の日数。
 
 	期間や基準日をまたぐ休暇は、その中の分だけを休日を除いて数える（数えられなければ暦の割合で、0.5日単位の切り捨て）。
+	返り値: (取得, 予定, 推定あり)。推定ありのときは年5日を決めない（要確認）。
 	"""
 	taken = planned = 0
+	estimated = []
 	for f, t, days, half_day, half_day_date in _leave_apps(employee, lt, start, end):
 		count = lambda x, y, h=half_day, hd=half_day_date: _count(employee, lt, x, y, h, hd)
-		a, b = yukyu.split_taken(yukyu.clip_to_period([(f, t, days)], start, end, count), as_of, count)
+		a, b = yukyu.split_taken(yukyu.clip_to_period([(f, t, days)], start, end, count, estimated), as_of, count,
+								 estimated)
 		taken += a
 		planned += b
-	return float(taken), float(planned)
+	return float(taken), float(planned), bool(estimated)
+
+
+def _allocated_days(employee, lt, grant_date):
+	"""その付与日の休暇の割り当て（記録）にある付与日数。無ければ None。"""
+	v = frappe.get_list("Leave Allocation", filters={"employee": employee, "leave_type": lt, "from_date": grant_date,
+													 "docstatus": 1}, pluck="new_leaves_allocated", limit_page_length=1)
+	return float(v[0]) if v else None
+
+
+def _past(e, lt, grant_list, as_of):
+	"""過去の期間（年次有給休暇管理簿の保存期間の5年分）の年5日。未達・要確認の期間をまとめた文。
+
+	付与日数は、休暇の割り当ての記録があればそれを使う（途中で週の所定日数が変わった人でも、その時の日数で判定する）。
+	記録が無ければ今の週の所定日数で計算し、日数で対象かどうかが変わりうる人はその旨を書き添える。
+	"""
+	items, guessed = [], False
+	for gd, days, end in yukyu.past_periods(grant_list, as_of):
+		real = _allocated_days(e.name, lt, gd)
+		if real is None:
+			guessed = True
+		p_taken, _, p_est = _taken(e.name, lt, gd, end, as_of)
+		items.append((gd, real if real is not None else days, p_taken, p_est))
+	text = yukyu.past_summary(items, as_of)
+	if guessed and items and (e.roumu_hours_per_week or 0) < 30 and (e.roumu_days_per_week or 0) < 5:
+		text += ("／" if text else "") + "過去の付与日数は割り当ての記録が無く今の週の所定日数で計算（途中で変わったなら要確認）"
+	return text
 
 
 def rows_for(company, as_of):
@@ -73,12 +102,11 @@ def rows_for(company, as_of):
 		cur, prev = yukyu.periods(g)
 		gd, days, period_end = cur
 		deadline = add_days(nxt[0][0], -1) if nxt else period_end
-		taken, planned = _taken(e.name, lt, gd, deadline, as_of)
+		taken, planned, est = _taken(e.name, lt, gd, deadline, as_of)
 		status, remain, five_deadline = yukyu.five_day_check(gd, days, taken, as_of)
-		prev_status = ""
-		if prev:
-			p_taken, _ = _taken(e.name, lt, prev[0], prev[2], as_of)
-			prev_status = yukyu.previous_status(prev[0], prev[1], p_taken, as_of)
+		if est and status != "対象外":
+			status = "要確認（休日を除いて数えられない休暇あり。推定%s日）" % yukyu._num(taken)
+		prev_status = _past(e, lt, g, as_of)
 		allocated = frappe.get_list("Leave Allocation", filters={"employee": e.name, "leave_type": lt, "from_date": gd,
 																 "docstatus": 1}, pluck="name", limit_page_length=1)
 		row.update({"grant_date": gd, "granted": days, "taken": taken, "planned": planned,
@@ -142,7 +170,7 @@ def columns():
 		{"fieldname": "planned", "label": "予定（承認済み・基準日より後）", "fieldtype": "Float", "precision": 1, "width": 110},
 		{"fieldname": "five_deadline", "label": "5日の期限", "fieldtype": "Date", "width": 100},
 		{"fieldname": "status", "label": "年5日", "fieldtype": "Data", "width": 120},
-		{"fieldname": "previous", "label": "前の期間の年5日", "fieldtype": "Data", "width": 170},
+		{"fieldname": "previous", "label": "過去の期間の年5日（5年分）", "fieldtype": "Data", "width": 220},
 		{"fieldname": "allocated", "label": "休暇の割り当て", "fieldtype": "Data", "width": 100},
 		{"fieldname": "next_grant", "label": "次の付与日", "fieldtype": "Date", "width": 100},
 		{"fieldname": "next_days", "label": "次の付与日数", "fieldtype": "Int", "width": 90},

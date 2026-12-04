@@ -206,14 +206,31 @@ def to_shifts(data, mapping=None, year=None):
     return shifts, errors, {"person_name": "person" in cols, "error_rows": error_rows}
 
 
+_PLAIN_NUMBER = re.compile(r"[+-]?\d+(\.\d+)?")
+
+
 def safe_cell(value):
-    """Excel で式として動く値の頭に ' を付ける（CSV の数式注入の対策）。"""
+    """Excel・スプレッドシートで式として動く値の頭に ' を付ける（CSV の数式注入の対策）。
+
+    対象: 先頭がタブ・改行（CR・LF）の値と、最初の空白でない文字が = + - @ の値。
+    空白には全角の空白も含む。全角の「＝＋－＠」も日本語の Excel では式になるので、NFKC でそろえてから見る。
+    ただの数（-100、+5 など。前後に空白があっても）はそのまま残す。
+    名簿の整理（roster-cleaner）・議事録メーカー（minutes-maker）と同じ決まり。
+    このアプリが書き出す CSV は、すべて write_csv を通してこの決まりをかける。
+    根拠: https://owasp.org/www-community/attacks/CSV_Injection
+    """
     if not isinstance(value, str) or not value:
         return value
-    head = unicodedata.normalize("NFKC", value[0])
-    if value[0] in "\t\r\n" or head in ("=", "@"):
+    if value[0] in "\t\r\n":
         return "'" + value
-    if head in ("+", "-") and not re.fullmatch(r"[+-]?\d+(\.\d+)?", unicodedata.normalize("NFKC", value)):
+    body = value.lstrip()
+    if not body:
+        return value
+    head = unicodedata.normalize("NFKC", body[0])
+    if head in ("=", "@"):
+        return "'" + value
+    if head in ("+", "-", "\u2212") and not _PLAIN_NUMBER.fullmatch(
+            unicodedata.normalize("NFKC", body).strip().replace("\u2212", "-")):
         return "'" + value
     return value
 

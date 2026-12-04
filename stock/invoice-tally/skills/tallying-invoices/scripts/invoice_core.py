@@ -12,9 +12,12 @@ Python 3.8 以上の標準ライブラリだけで動く（入れるものは無
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import os
 import re
+import secrets
+import shutil
 import tempfile
 import unicodedata
 from collections import OrderedDict
@@ -1291,7 +1294,8 @@ def write_csv_all(jobs) -> None:
 
     jobs は (path, header, rows, bom) の並び。rows は行の並びか、行の並びを返す関数。
     まず全部を同じフォルダの一時ファイルに書き、1つでも失敗したら一時ファイルを消して止める
-    （前からあったファイルはそのまま）。全部書けてから、1つずつ置き換える。
+    （前からあったファイルはそのまま）。全部書けてから置き換える（_replace_all）。
+    置き換えの途中で失敗しても、前からあったファイルは全部前の中身に戻すので、古いものと新しいものが混ざらない。
     """
     temps: List[Tuple[str, Path]] = []
     try:
@@ -1313,8 +1317,86 @@ def write_csv_all(jobs) -> None:
             except OSError:
                 pass
         raise
-    for tmp, path in temps:
-        os.replace(tmp, str(path))
+    _replace_all(temps)
+
+
+def _keep_aside(path: Path) -> Optional[Path]:
+    """前からあるファイルの控えを同じフォルダに作る（.名前.英数字.bak）。ファイルが無ければ None。
+
+    控えはハードリンクで作るので、元のファイルは置き換えるまでそのまま残る。
+    ハードリンクを作れない場所（一部のネットワークのフォルダなど）では、中身を写して作る。
+    """
+    if not path.is_file():
+        return None
+    while True:
+        backup = path.parent / f".{path.name}.{secrets.token_hex(6)}.bak"
+        try:
+            os.link(str(path), str(backup))
+            return backup
+        except FileExistsError:
+            continue
+        except OSError:
+            break
+    fd, name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".bak")
+    os.close(fd)
+    try:
+        shutil.copyfile(str(path), name)
+        shutil.copymode(str(path), name)
+    except BaseException:
+        os.unlink(name)
+        raise
+    return Path(name)
+
+
+def _remove_quietly(path: Union[str, Path]) -> None:
+    try:
+        os.unlink(str(path))
+    except OSError:
+        pass
+
+
+def _replace_all(temps: Sequence[Tuple[str, Path]]) -> None:
+    """書き終えた一時ファイルで、まとめて置き換える（全部か、1つも変えないか）。
+
+    1. 前からあるファイルの控えを、同じフォルダに作る
+    2. 1つずつ置き換える
+    3. 途中で失敗したら、置き換え済みのファイルを控えから前の中身に戻し（前に無かったファイルは消し）、
+       残った一時ファイルと控えを消してから、元の失敗を知らせる
+    4. 全部置き換えられたら、控えを消す
+    戻すのにも失敗したときは、その控えを消さずに残し、置き場所を知らせる。
+    """
+    backups: List[Tuple[Path, Optional[Path]]] = []
+    done: List[Tuple[Path, Optional[Path]]] = []
+    try:
+        for _, path in temps:
+            backups.append((path, _keep_aside(path)))
+        for (tmp, path), (_, backup) in zip(temps, backups):
+            os.replace(tmp, str(path))
+            done.append((path, backup))
+    except BaseException as exc:
+        left: List[Tuple[Path, Path]] = []  # 前の中身に戻せなかった (ファイル, 控え)
+        for path, backup in reversed(done):
+            try:
+                if backup is None:
+                    os.unlink(str(path))  # 前は無かったファイル
+                else:
+                    os.replace(str(backup), str(path))
+            except OSError:
+                if backup is not None:
+                    left.append((path, backup))
+        for tmp, _ in temps:
+            _remove_quietly(tmp)
+        for _, backup in backups:
+            if backup is not None and all(backup != kept for _, kept in left):
+                _remove_quietly(backup)
+        if left:
+            kept = "、".join(f"{p.name} → {b}" for p, b in left)
+            raise OSError(errno.EIO, f"書き出しに失敗し、前の中身に戻せませんでした。前の中身は控えに残っています（{kept}）",
+                          str(left[0][0])) from exc
+        raise
+    for _, backup in backups:
+        if backup is not None:
+            _remove_quietly(backup)
 
 
 def _current_umask() -> int:
