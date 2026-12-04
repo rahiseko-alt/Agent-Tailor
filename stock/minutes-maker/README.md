@@ -85,7 +85,9 @@ Claude の設定の「コネクタ（Connectors）」で Google Drive を選び�
 
 - `skills/writing-minutes/SKILL.md`: 議事録を作る手順
 - `skills/writing-minutes/scripts/`: Python 3 の標準の機能だけで動くスクリプト（読み取り・期限の日付への直し・CSV・議事録の組み立て）
-- `tests/`: スクリプトの確かめ（`python3 -m unittest discover -s tests -v`）
+- `tests/`: スクリプトの確かめ。1回で流すには `sh check.sh`
+- `操作フロー.md`: 利用者の操作の順番
+- `evidence/`: 実画面の証拠画像
 - `evals/`: 出来を測る評価3件（`claude plugin eval . --trust-plugin --allow-tools Write Bash`。結果は `CHANGELOG.md` に記録。詳しくは `spec.md` の「成果の測り方と記録」）
 - `spec.md`: 仕様と、使った部品・使わなかった部品の理由
 
