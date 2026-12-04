@@ -205,7 +205,24 @@ def names_from(value: object) -> list:
         return [n for v in value.values() for n in names_from(v)]
     if isinstance(value, list):
         return [n for v in value for n in names_from(v)]
-    return [n.strip() for n in re.split(r"[、,，/／\n]", str(value)) if n.strip()]
+    names = []
+    for n in re.split(r"[、,，/／\n]", str(value)):
+        names.extend(_split_dotted(n.strip()) if n.strip() else [])
+    return names
+
+
+_KANJI_NAME = re.compile(r"[\u4e00-\u9fff々〆ヶ]{1,4}(?:[ \u3000]+[\u4e00-\u9fff々〆ヶ]{1,4})?")
+
+
+def _split_dotted(name: str) -> list:
+    """「田中・佐藤」は2人に分ける。どの側も漢字の名前（1〜4字、「姓 名」も可）のときだけ。
+    「ジョン・スミス」のようなカタカナの名前は1人のまま。"""
+    if "・" not in name:
+        return [name]
+    parts = [p.strip() for p in name.split("・")]
+    if all(p and _KANJI_NAME.fullmatch(bare_name(p)) for p in parts):
+        return parts
+    return [name]
 
 
 def _split_person(name: str) -> tuple:
@@ -257,12 +274,23 @@ def owner_problem(name: str, people: set, body_text: str) -> Optional[str]:
         return not_found
     same = {f"{s} {g}" for s, g in people if s == whole and g}
     same |= {f"{whole} {s[len(whole):]}" for s, g in people if not g and s.startswith(whole) and len(s) > len(whole)}
+    # 本文に「田中花子さん」のように姓と名がそろって出てくる人も、同じ姓の人として数える
+    same |= {f"{whole} {g}" for g in _given_names_in_body(whole, body_text)}
     same = sorted(same)
     if len(same) >= 2:
         return f"担当「{label}」と同じ姓の人が複数います（{'・'.join(same)}）。どの人か確かめてください"
     if same or (whole, "") in people or whole in body_text:
         return None
     return not_found
+
+
+_TITLES = {"部長", "課長", "係長", "社長", "主任", "先生", "専務", "常務", "次長", "室長", "店長", "所長", "会長"}
+
+
+def _given_names_in_body(surname: str, body_text: str) -> set:
+    """本文（空白なし）で「姓＋漢字の名（1〜3字）＋さん・様・氏」と書かれた名を返す。肩書き（部長など）は除く。"""
+    found = re.findall(re.escape(surname) + r"([\u4e00-\u9fff々〆ヶ]{1,3})(?:さん|様|さま|氏|くん|君|ちゃん)", body_text)
+    return {g for g in found if g not in _TITLES}
 
 
 def _body_text(body: list) -> str:
@@ -314,27 +342,52 @@ def source_problem(source: str, utterances: list) -> Optional[str]:
         return "出典がありません（元の発言の時刻か話者を書いてください）"
     missing = f"出典「{source}」が文字起こしに見当たりません"
     at = _seconds(source)
-    who = squash(bare_name(_TIME.sub("", source)))
+    who_raw = bare_name(_TIME.sub("", source))
+    who = squash(who_raw)
     speaker_of = [(u, squash(bare_name(str(u.get("speaker") or "")))) for u in utterances]
 
-    def speaker_ok(sp: str) -> bool:
-        return not who or not sp or sp in who or who in sp
+    def speaker_ok(sp: str, u: dict) -> bool:
+        return not who or not sp or _same_or_surname(who_raw, bare_name(str(u.get("speaker") or "")))
 
     has_speakers = any(sp for _, sp in speaker_of)
     if at is None or not any(_seconds(u.get("time")) is not None for u in utterances):
         # 時刻で探せないときは、話者だけを見る（話者の無いメモでは確かめられないので通す）
-        if not who or not has_speakers or any(sp and speaker_ok(sp) for _, sp in speaker_of):
+        if not who or not has_speakers or any(sp and speaker_ok(sp, u) for u, sp in speaker_of):
             return None
         return missing
+    starts = sorted(b for b in (_seconds(u.get("time")) for u in utterances) if b is not None)
     for u, sp in speaker_of:
         begin = _seconds(u.get("time"))
         if begin is None:
             continue
         finish = _seconds(u.get("end"))
-        finish = begin if finish is None or finish < begin else finish
-        if begin <= at <= finish and speaker_ok(sp):
+        if finish is None:
+            # 終わりの時刻が無ければ、次の発言の始まりまで（最後の発言なら、始まり以後すべて）
+            later = [b for b in starts if b > begin]
+            finish = later[0] if later else None
+        elif finish < begin:
+            finish = begin
+        if begin <= at and (finish is None or at <= finish) and speaker_ok(sp, u):
             return None
     return missing
+
+
+def _same_or_surname(a: str, b: str) -> bool:
+    """2つの名前（敬称なし）が同じ人を指すと言えるか。全体が同じか、短いほうが長いほうの姓とまるごと同じとき。
+    「山」は「山田 太郎」の姓ではないので一致させない。空白の無い名前は、2文字以上の頭の一致を姓とみなす。"""
+    sa, sb = squash(a), squash(b)
+    if not sa or not sb:
+        return False
+    if sa == sb:
+        return True
+    for short, long_raw in ((sa, b), (sb, a)):
+        surname, given = _split_person(long_raw)
+        if given:
+            if short == surname:
+                return True
+        elif len(short) >= 2 and len(surname) > len(short) and surname.startswith(short):
+            return True
+    return False
 
 
 def check_sources(rows: list, utterances: list) -> int:

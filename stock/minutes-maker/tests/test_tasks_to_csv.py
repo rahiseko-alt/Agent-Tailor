@@ -65,6 +65,24 @@ class OwnerMatchTest(unittest.TestCase):
         self.assertEqual(tc.names_from({"社内": ["佐藤 一郎", "山田"], "社外": "鈴木、高橋 恵"}),
                          ["佐藤 一郎", "山田", "鈴木", "高橋 恵"])
 
+    def test_participants_split_on_middle_dot(self):
+        # レビュー4: 「田中・佐藤」は2人。カタカナの「ジョン・スミス」は1人のまま
+        self.assertEqual(tc.names_from("田中・佐藤"), ["田中", "佐藤"])
+        self.assertEqual(tc.names_from("田中さん・佐藤 花子、山田"), ["田中さん", "佐藤 花子", "山田"])
+        self.assertEqual(tc.names_from("ジョン・スミス"), ["ジョン・スミス"])
+        self.assertEqual(tc.names_from(["ジョン・スミス", "佐々木・林"]), ["ジョン・スミス", "佐々木", "林"])
+
+    def test_surname_only_owner_with_other_full_name_in_body(self):
+        # レビュー3: 話者は「田中 太郎」だけでも、本文に「田中花子さん」がいれば田中は2人
+        people = tc.known_people({"田中 太郎", "山田 花子"})
+        problem = tc.owner_problem("田中", people, tc._body_text(["資料は田中花子さんが持っています"]))
+        self.assertIn("同じ姓の人が複数います", problem)
+        self.assertIn("田中 花子", problem)
+        # 本文の名が話者と同じ人なら1人のまま
+        self.assertIsNone(tc.owner_problem("田中", people, tc._body_text(["田中太郎さんにお願いします"])))
+        # 「田中さん」「田中部長さん」は別の人として数えない
+        self.assertIsNone(tc.owner_problem("田中", people, tc._body_text(["田中さんと田中部長さん"])))
+
 
 class SafeCellTest(unittest.TestCase):
     def test_full_width_and_leading_space_starters(self):
@@ -98,6 +116,27 @@ class SourceCheckTest(unittest.TestCase):
     def test_source_without_time_checks_speaker(self):
         self.assertIsNone(tc.source_problem("山田 太郎", self.UTTERANCES))
         self.assertIn("見当たりません", tc.source_problem("佐藤 花子", self.UTTERANCES))
+
+    def test_source_without_end_uses_next_start(self):
+        # レビュー1: 終わりの時刻が無い文字起こしでは、次の発言の始まりまでをその発言とみなす
+        utterances = [{"time": "00:12:30", "speaker": "山田 太郎", "text": "見積もりは私が"},
+                      {"time": "00:13:10", "speaker": "鈴木 一郎", "text": "了解です"}]
+        self.assertIsNone(tc.source_problem("00:12:45 山田 太郎", utterances))
+        self.assertIn("見当たりません", tc.source_problem("00:12:45 鈴木 一郎", utterances))
+        self.assertIn("見当たりません", tc.source_problem("00:12:00 山田 太郎", utterances))
+        # 最後の発言は、始まり以後ならどこでもよい
+        self.assertIsNone(tc.source_problem("00:20:00 鈴木", utterances))
+
+    def test_source_speaker_must_be_full_name_or_surname(self):
+        # レビュー2: 「山」の1文字は「山田 太郎」と一致させない
+        self.assertIn("見当たりません", tc.source_problem("00:00:03 山", self.UTTERANCES))
+        self.assertIn("見当たりません", tc.source_problem("山", self.UTTERANCES))
+        self.assertIn("見当たりません", tc.source_problem("00:00:03 山田 太", self.UTTERANCES))
+        self.assertIsNone(tc.source_problem("00:00:03 山田さん", self.UTTERANCES))
+        self.assertIsNone(tc.source_problem("00:00:03 山田太郎", self.UTTERANCES))
+        # 話者が姓だけで書かれた文字起こしでも、出典の姓名は通す
+        only_surname = [{"time": "00:00:03", "speaker": "山田さん", "text": "始めます"}]
+        self.assertIsNone(tc.source_problem("00:00:03 山田 太郎", only_surname))
 
 
 class BuildRowsTest(unittest.TestCase):
