@@ -1,6 +1,6 @@
 """議事録メーカーのスクリプトが共通で使う部品（Python 標準ライブラリだけ）。
 
-- 文字コードの自動判定つきの読み込み（UTF-8・BOM付き・UTF-16・Shift_JIS・EUC-JP）
+- 文字コードの自動判定つきの読み込み（UTF-8・BOM付き・UTF-16・Shift_JIS・EUC-JP）。大きすぎるファイルは読まずに止まる（既定 20MB）
 - 日本語のエラーメッセージを出す引数の読み取り
 - 既にあるファイルを黙って上書きしない書き出し（途中で止まっても壊れたファイルを残さない）
 """
@@ -173,19 +173,63 @@ def decode_bytes(data: bytes, encoding: str = "auto") -> tuple[str, str]:
     return data.decode("utf-8", errors="replace"), "UTF-8（読めない文字を「\ufffd」に置き換え）"
 
 
-def read_bytes(path: str) -> bytes:
-    """ファイル（"-" なら標準入力）をバイト列で読む。読めなければ日本語で止まる。"""
+DEFAULT_MAX_MB = 20  # 読むファイルの大きさの上限（MB）。会議の文字起こしは、長い会議でもふつう数 MB まで
+MAX_MB_ENV = "MINUTES_MAKER_MAX_MB"  # この名前の環境変数でも上限を変えられる
+
+
+def max_input_mb(value: Optional[float] = None) -> float:
+    """読む大きさの上限（MB）。指定 → 環境変数 MINUTES_MAKER_MAX_MB → 既定の 20MB の順に決める。"""
+    if value is not None:
+        return value
+    raw = os.environ.get(MAX_MB_ENV, "").strip()
+    try:
+        number = float(raw) if raw else DEFAULT_MAX_MB
+    except ValueError:
+        number = DEFAULT_MAX_MB
+    return number if number > 0 else DEFAULT_MAX_MB
+
+
+def positive_mb(value: str) -> float:
+    """argparse 用: 0 より大きい MB の数。"""
+    try:
+        number = float(value)
+    except ValueError:
+        number = 0
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"0 より大きい数（MB）で書いてください（受け取った値: {value}）")
+    return number
+
+
+def _too_big(path: str, limit_mb: float) -> NoReturn:
+    shown = f"{limit_mb:g}"
+    die(f"ファイルが大きすぎます（上限 {shown}MB）: {path}\n"
+        "  会議ごとに分けたファイルにするか、本当にこの大きさで読むときは --max-mb 50 のように上限を上げてください"
+        f"（環境変数 {MAX_MB_ENV} でも変えられます）。")
+
+
+def read_bytes(path: str, max_mb: Optional[float] = None) -> bytes:
+    """ファイル（"-" なら標準入力）をバイト列で読む。読めない・大きすぎるときは日本語で止まる。"""
+    limit_mb = max_input_mb(max_mb)
+    limit = int(limit_mb * 1024 * 1024)
     if path == "-":
-        return sys.stdin.buffer.read()
+        data = sys.stdin.buffer.read(limit + 1)
+        if len(data) > limit:
+            _too_big("標準入力", limit_mb)
+        return data
     if not os.path.exists(path):
         die(f"ファイルが見つかりません: {path}")
     if os.path.isdir(path):
         die(f"フォルダではなくファイルを指定してください: {path}")
     try:
+        if os.path.getsize(path) > limit:
+            _too_big(path, limit_mb)
         with open(path, "rb") as fh:
-            return fh.read()
+            data = fh.read(limit + 1)  # 読んでいる間に大きくなっても、上限より先は読まない
     except OSError as exc:
         die(f"ファイルを開けません: {path}（{exc.strerror}）")
+    if len(data) > limit:
+        _too_big(path, limit_mb)
+    return data
 
 
 def normalize_newlines(text: str) -> str:
@@ -193,8 +237,8 @@ def normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufeff", "")
 
 
-def read_text(path: str, encoding: str = "auto") -> tuple[str, str]:
-    data = read_bytes(path)
+def read_text(path: str, encoding: str = "auto", max_mb: Optional[float] = None) -> tuple[str, str]:
+    data = read_bytes(path, max_mb)
     try:
         text, label = decode_bytes(data, encoding)
     except ValueError as exc:

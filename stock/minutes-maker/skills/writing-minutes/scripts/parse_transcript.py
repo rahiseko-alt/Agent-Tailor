@@ -33,7 +33,7 @@ sys.dont_write_bytecode = True  # プラグインのフォルダに __pycache__ 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import (  # noqa: E402
     EXIT_OK, JpArgumentParser, check_writable, decode_bytes, die, normalize_newlines,
-    read_bytes, setup_stdio, utf16_without_bom, warn, write_text,
+    DEFAULT_MAX_MB, MAX_MB_ENV, positive_mb, read_bytes, setup_stdio, utf16_without_bom, warn, write_text,
 )
 
 
@@ -632,10 +632,12 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--speakers", help="話者の名前をカンマ区切りで指定（この名前だけを話者とみなす）")
     ap.add_argument("--no-speakers", action="store_true", help="話者を読み取らない（すべて本文として扱う）")
     ap.add_argument("--quiet", action="store_true", help="読み取り結果のまとめと注意を出さない")
+    ap.add_argument("--max-mb", type=positive_mb, default=None,
+                    help=f"読むファイルの大きさの上限（MB。既定: {DEFAULT_MAX_MB}。環境変数 {MAX_MB_ENV} でも変えられる）")
     args = ap.parse_args(argv)
 
     check_writable(args.output, args.overwrite)  # 読む前に、上書きしないかを確かめる
-    data = read_bytes(args.input)
+    data = read_bytes(args.input, args.max_mb)
     allowed = re.split(r"[,、，]", args.speakers) if args.speakers else None
     rules = SpeakerRules(enabled=not args.no_speakers, allowed=allowed)
     result = parse(data, args.input, args.format, args.encoding, rules, merge=not args.no_merge)

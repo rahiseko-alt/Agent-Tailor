@@ -29,12 +29,75 @@ def read_csv(path):
 class OwnerMatchTest(unittest.TestCase):
     def test_whitespace_ignored(self):
         # 再レビュー9: 「高橋恵」と「高橋 恵」・「高橋　恵」（全角の空白）は同じ人
-        for speaker in ("高橋 恵", "高橋　恵", "高橋恵", "高橋さん"):
+        for speaker in ("高橋 恵", "高橋　恵", "高橋恵"):
             with self.subTest(speaker=speaker):
                 self.assertTrue(tc.name_in_transcript("高橋恵", {speaker}, []))
         self.assertTrue(tc.name_in_transcript("高橋 恵", {"高橋恵"}, []))
         self.assertTrue(tc.name_in_transcript("高橋 恵", set(), ["高橋恵さんにお願いします"]))
         self.assertFalse(tc.name_in_transcript("高橋恵", {"山田 太郎"}, ["見積書を作る"]))
+
+
+    def test_different_given_name_is_not_a_match(self):
+        # 外部レビュー1: 姓だけ同じ別の人（田中 太郎 と 田中 花子）を同じ人とみなさない
+        for owner in ("田中 花子", "田中花子", "田中　花子"):
+            with self.subTest(owner=owner):
+                self.assertFalse(tc.name_in_transcript(owner, {"田中 太郎"}, []))
+                problem = tc.owner_problem(owner, tc.known_people({"田中 太郎"}), "")
+                self.assertIn("名が違います", problem)
+        self.assertTrue(tc.name_in_transcript("田中花子", {"田中 太郎", "田中 花子"}, []))
+
+    def test_full_name_with_surname_only_speaker_needs_check(self):
+        # 話者が「高橋さん」だけなら、名（恵）は確かめられないので要確認
+        problem = tc.owner_problem("高橋恵", tc.known_people({"高橋さん"}), "")
+        self.assertIn("名を確かめられません", problem)
+
+    def test_surname_only_owner(self):
+        people = tc.known_people({"田中 太郎", "山田 花子"})
+        self.assertIsNone(tc.owner_problem("田中", people, ""))
+        two = tc.known_people({"田中 太郎", "田中 花子"})
+        problem = tc.owner_problem("田中", two, "")
+        self.assertIn("同じ姓の人が複数います", problem)
+        self.assertIn("田中 太郎", problem)
+        self.assertIn("田中 花子", problem)
+
+    def test_participants_count_as_known(self):
+        self.assertTrue(tc.name_in_transcript("佐藤 一郎", {"山田 太郎"}, [], participants=["佐藤 一郎"]))
+        self.assertEqual(tc.names_from({"社内": ["佐藤 一郎", "山田"], "社外": "鈴木、高橋 恵"}),
+                         ["佐藤 一郎", "山田", "鈴木", "高橋 恵"])
+
+
+class SafeCellTest(unittest.TestCase):
+    def test_full_width_and_leading_space_starters(self):
+        # 外部レビュー2: 全角の ＝＋－＠、先頭の空白のあとの = + - @、先頭のタブ・改行も式として動かさない
+        for value in ("＝1+1", "＋1", "－1", "＠SUM(A1)", " =1+1", "　=1+1", "  ＠x", "\t=1", "\r=1", "\n=1",
+                      "\tabc", "=1", "+1", "-1", "@a"):
+            with self.subTest(value=value):
+                self.assertTrue(tc._safe_cell(value).startswith("'"), tc._safe_cell(value))
+        for value in ("山田", "1-2", "a=b", "", "  山田", "ーー"):
+            with self.subTest(value=value):
+                self.assertFalse(tc._safe_cell(value).startswith("'"))
+
+    def test_numbers_are_not_quoted(self):
+        self.assertEqual(tc._safe_cell(3), "3")
+
+
+class SourceCheckTest(unittest.TestCase):
+    UTTERANCES = [{"time": "00:00:03", "end": "00:00:12", "speaker": "山田 太郎", "text": "始めます"},
+                  {"time": "00:00:26", "end": "00:00:40", "speaker": "鈴木 一郎", "text": "明日連絡します"}]
+
+    def test_source_exists(self):
+        self.assertIsNone(tc.source_problem("00:00:03 山田 太郎", self.UTTERANCES))
+        self.assertIsNone(tc.source_problem("00:00:34 鈴木 一郎", self.UTTERANCES))  # まとめた発言の途中
+        self.assertIsNone(tc.source_problem("0:26 鈴木", self.UTTERANCES))
+
+    def test_source_missing_or_wrong(self):
+        self.assertIn("出典がありません", tc.source_problem("", self.UTTERANCES))
+        self.assertIn("見当たりません", tc.source_problem("00:05:00 山田 太郎", self.UTTERANCES))
+        self.assertIn("見当たりません", tc.source_problem("00:00:03 鈴木 一郎", self.UTTERANCES))
+
+    def test_source_without_time_checks_speaker(self):
+        self.assertIsNone(tc.source_problem("山田 太郎", self.UTTERANCES))
+        self.assertIn("見当たりません", tc.source_problem("佐藤 花子", self.UTTERANCES))
 
 
 class BuildRowsTest(unittest.TestCase):
@@ -166,9 +229,9 @@ class CsvFormatTest(unittest.TestCase):
                                            {"time": "00:00:05", "speaker": "高橋 恵", "text": "チラシは私が"})
         tasks = self.dir / "宿題.json"
         tasks.write_text(json.dumps({"date": "2026-12-03", "tasks": [
-            {"task": "見積書", "owner": "山田さん", "due": "12/5"},
-            {"task": "チラシ", "owner": "高橋恵", "due": "12/5"},
-            {"task": "連絡", "owner": "田中", "due": "12/5"},
+            {"task": "見積書", "owner": "山田さん", "due": "12/5", "source": "00:00:01 山田 太郎"},
+            {"task": "チラシ", "owner": "高橋恵", "due": "12/5", "source": "00:00:05 高橋 恵"},
+            {"task": "連絡", "owner": "田中", "due": "12/5", "source": "00:00:05"},
         ]}, ensure_ascii=False), encoding="utf-8")
         out = self.dir / "宿題一覧.csv"
         proc = run_cli(tasks, "-o", out, "--transcript", transcript)
