@@ -163,8 +163,13 @@ MAX_TOTAL_MINUTES = 6_000_000
 
 
 def total_minutes(shifts):
-    """勤務の長さ（出勤から退勤まで）の合計。打刻漏れの行は数えない。"""
-    return sum((s.end - s.start) % DAY for s in shifts if s.start is not None and s.end is not None)
+    """勤務の長さ（出勤から退勤まで）の合計。打刻漏れの行は数えない。退勤が出勤より前なら日をまたいだとみなす（勤務の計算と同じ）。"""
+    total = 0
+    for s in shifts:
+        if s.start is not None and s.end is not None:
+            d = s.end - s.start
+            total += d + DAY if d < 0 else d
+    return total
 
 
 def calculate(shifts, rules=None):

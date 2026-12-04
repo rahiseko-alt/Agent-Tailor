@@ -101,6 +101,10 @@ class CsvLimitTest(unittest.TestCase):
         finally:
             kintai.MAX_TOTAL_MINUTES = old
 
+    def test_total_minutes_counts_24h_and_overnight(self):
+        shifts, _, _ = csvin.to_shifts("氏名,日付,出勤,退勤\n山田,2026/12/01,9:00,33:00\n山田,2026/12/02,22:00,6:00\n")
+        self.assertEqual(kintai.total_minutes(shifts), 24 * 60 + 8 * 60)
+
     def test_at_row_cap_finishes_in_time(self):
         """上限ちょうど（1万行・1日8時間）でも、画面のボタンの待ち時間（約120秒）より十分早く終わる。"""
         import time
