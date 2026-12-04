@@ -921,8 +921,14 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
             for other in buckets.get("番号:" + reg, []):
                 pairs.append((r, other) if order[id(r)] < order[id(other)] else (other, r))
 
+    def unclear(r: Record) -> bool:
+        """登録番号が無く、同じ名前に登録番号が2つ以上ある（どちらの取引先か決められない）書類か。"""
+        return not r.registration_digits and len(regs_by_name.get(r.vendor_key, ())) >= 2
+
     sure = _Groups(records)
     sure_pairs: List[Tuple[Record, Record]] = []
+    # 番号の無い書類と、番号のある書類の「重複」の組は後で決める（番号の違う2件を、間接に1つの組にしないため）
+    deferred: List[Tuple[Record, Record]] = []
     found: List[Duplicate] = []
     for a, b in pairs:
         ta, tb = total_of(a), total_of(b)
@@ -944,6 +950,8 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
                 reason = (f"同じ取引先で、{numbers}の書き方だけが違います"
                           "（ハイフン・空白・頭の0などを除くと同じ）。同じ番号か、別の番号か確かめてください")
                 found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+            elif unclear(a) != unclear(b):
+                deferred.append((a, b) if unclear(a) else (b, a))
             else:
                 sure.join(a, b)
                 sure_pairs.append((a, b))
@@ -952,6 +960,8 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
             if na and nb:
                 reason += "。請求書番号は別々なので、別の取引の可能性もあります"
             found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+
+    found = _settle_unclear(deferred, sure, sure_pairs, order) + found
 
     clusters: "OrderedDict[int, List[Record]]" = OrderedDict()
     for a, b in sure_pairs:
@@ -964,6 +974,36 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
         cluster.sort(key=lambda r: order[id(r)])
         sure_found.append(Duplicate(DUP_SURE, f"同じ取引先・同じ請求書番号（{cluster[0].invoice_number}）", cluster))
     return sure_found + found
+
+
+def _settle_unclear(deferred: Sequence[Tuple[Record, Record]], sure: "_Groups",
+                    sure_pairs: List[Tuple[Record, Record]], order: Dict[int, int]) -> List[Duplicate]:
+    """登録番号の無い書類と、番号のある書類の「重複」の組を決める。
+
+    番号の無い書類（とその「重複」の仲間）の相手が1つの登録番号だけなら、これまでどおり「重複」にまとめる。
+    相手の登録番号が2つ以上なら、どちらの取引先か決められないので、1組ずつ「重複の疑い」にする
+    （番号の違う書類どうしを同じ「重複」の組に入れず、別の取引先の書類を外させないため）。
+    """
+    by_group: "OrderedDict[int, List[Tuple[Record, Record]]]" = OrderedDict()
+    for unclear_doc, other in deferred:
+        by_group.setdefault(sure.find(id(unclear_doc)), []).append((unclear_doc, other))
+    found: List[Duplicate] = []
+    for pairs in by_group.values():
+        if len({other.registration_digits for _, other in pairs}) == 1:
+            for a, b in pairs:
+                sure.join(a, b)
+                sure_pairs.append((a, b) if order[id(a)] < order[id(b)] else (b, a))
+            continue
+        for unclear_doc, other in pairs:
+            partners = [o for u, o in pairs if u is unclear_doc]
+            listed = " と ".join(f"{o.source_file}（登録番号 T{o.registration_digits}）" for o in partners)
+            reason = (f"同じ取引先名・同じ請求書番号（{unclear_doc.invoice_number}）ですが、"
+                      f"{unclear_doc.source_file} には登録番号が無く、どちらの取引先か決められません。"
+                      f"{unclear_doc.source_file} は {listed} のどちらかと重複の疑いがあります"
+                      "（登録番号の違う書類どうしは、別の取引先の可能性があります）")
+            members = sorted([unclear_doc, other], key=lambda r: order[id(r)])
+            found.append(Duplicate(DUP_MAYBE, reason, members))
+    return found
 
 
 def _names_in_order(records: Sequence[Record]) -> List[str]:
