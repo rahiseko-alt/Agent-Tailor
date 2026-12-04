@@ -880,10 +880,12 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
       - 書き方が違う（1-2 と 12、INV-1-0 と INV-10 など）なら「重複の疑い」（両方の書き方を見せる）
       - それ以外は「重複」
     番号が同じでなくても、発行日と合計が同じなら「重複の疑い」。
-    取引先は、登録番号が検査に通っていれば番号で、無ければ名前の形で比べる（同じ名前に違う登録番号が
-    あるときは、番号の無い書類を名前で比べる）。同じ2件を二度は知らせない。
+    取引先は、登録番号が検査に通っていれば番号で、無ければ名前の形で比べる。同じ名前に違う登録番号が
+    あるときは、番号の無い書類を、その名前のどの登録番号の書類とも比べる（どちらの取引先か決められない
+    ので、見逃して二重に数えないため）。同じ2件を二度は知らせない。
     """
     name_to_reg = _name_to_registration(records)
+    regs_by_name = _registrations_by_name(records)
 
     def same_vendor_key(r: Record) -> Optional[str]:
         if r.registration_digits:
@@ -908,38 +910,48 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
         if vkey:
             buckets.setdefault(vkey, []).append(r)
 
+    order = {id(r): n for n, r in enumerate(records)}
+    pairs: List[Tuple[Record, Record]] = [pair for group in buckets.values() for pair in combinations(group, 2)]
+    # 同じ名前に登録番号が2つ以上: 番号の無い書類は、名前の組に入れたうえで、どの番号の組とも比べる
+    for r in records:
+        regs = regs_by_name.get(r.vendor_key) if not r.registration_digits and r.vendor_key else None
+        if not regs or len(regs) < 2:
+            continue
+        for reg in regs:
+            for other in buckets.get("番号:" + reg, []):
+                pairs.append((r, other) if order[id(r)] < order[id(other)] else (other, r))
+
     sure = _Groups(records)
     sure_pairs: List[Tuple[Record, Record]] = []
     found: List[Duplicate] = []
-    for group in buckets.values():
-        for a, b in combinations(group, 2):
-            ta, tb = total_of(a), total_of(b)
-            date_differs = bool(a.issue_date and b.issue_date and a.issue_date != b.issue_date)
-            total_differs = ta is not None and tb is not None and ta != tb
-            na, nb = number_key(a), number_key(b)
-            if na and na == nb:
-                same_shape = _number_shape(a.invoice_number) == _number_shape(b.invoice_number)
-                numbers = (f"請求書番号（{a.invoice_number}）" if same_shape
-                           else f"請求書番号（{a.invoice_number} と {b.invoice_number}）")
-                if ta is not None and tb is not None and ta * tb < 0:
-                    found.append(Duplicate(OFFSET, f"同じ{numbers}で、合計の符号が逆"
-                                                   f"（{yen(ta)} と {yen(tb)}）。返品・訂正の可能性があります", [a, b]))
-                elif date_differs and total_differs:
-                    reason = (f"同じ取引先・同じ{numbers}ですが、"
-                              "発行日も合計も違います。番号の振り直しの可能性があります")
-                    found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
-                elif not same_shape:
-                    reason = (f"同じ取引先で、{numbers}の書き方だけが違います"
-                              "（ハイフン・空白・頭の0などを除くと同じ）。同じ番号か、別の番号か確かめてください")
-                    found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
-                else:
-                    sure.join(a, b)
-                    sure_pairs.append((a, b))
-            elif a.issue_date and a.issue_date == b.issue_date and ta is not None and ta == tb:
-                reason = f"同じ取引先・同じ発行日（{a.issue_date.isoformat()}）・同じ合計（{yen(ta)}）"
-                if na and nb:
-                    reason += "。請求書番号は別々なので、別の取引の可能性もあります"
+    for a, b in pairs:
+        ta, tb = total_of(a), total_of(b)
+        date_differs = bool(a.issue_date and b.issue_date and a.issue_date != b.issue_date)
+        total_differs = ta is not None and tb is not None and ta != tb
+        na, nb = number_key(a), number_key(b)
+        if na and na == nb:
+            same_shape = _number_shape(a.invoice_number) == _number_shape(b.invoice_number)
+            numbers = (f"請求書番号（{a.invoice_number}）" if same_shape
+                       else f"請求書番号（{a.invoice_number} と {b.invoice_number}）")
+            if ta is not None and tb is not None and ta * tb < 0:
+                found.append(Duplicate(OFFSET, f"同じ{numbers}で、合計の符号が逆"
+                                               f"（{yen(ta)} と {yen(tb)}）。返品・訂正の可能性があります", [a, b]))
+            elif date_differs and total_differs:
+                reason = (f"同じ取引先・同じ{numbers}ですが、"
+                          "発行日も合計も違います。番号の振り直しの可能性があります")
                 found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+            elif not same_shape:
+                reason = (f"同じ取引先で、{numbers}の書き方だけが違います"
+                          "（ハイフン・空白・頭の0などを除くと同じ）。同じ番号か、別の番号か確かめてください")
+                found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+            else:
+                sure.join(a, b)
+                sure_pairs.append((a, b))
+        elif a.issue_date and a.issue_date == b.issue_date and ta is not None and ta == tb:
+            reason = f"同じ取引先・同じ発行日（{a.issue_date.isoformat()}）・同じ合計（{yen(ta)}）"
+            if na and nb:
+                reason += "。請求書番号は別々なので、別の取引の可能性もあります"
+            found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
 
     clusters: "OrderedDict[int, List[Record]]" = OrderedDict()
     for a, b in sure_pairs:
@@ -947,7 +959,6 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
         for r in (a, b):
             if all(r is not c for c in cluster):
                 cluster.append(r)
-    order = {id(r): n for n, r in enumerate(records)}
     sure_found = []
     for cluster in clusters.values():
         cluster.sort(key=lambda r: order[id(r)])
@@ -1217,6 +1228,13 @@ def write_csv(path: Union[str, Path], header: Sequence[str], rows: Sequence[Sequ
     write_atomic(path, write, encoding="utf-8-sig" if bom else "utf-8")
 
 
+def _current_umask() -> int:
+    """いまの umask を読む（読むには一度設定するしかないので、すぐ元に戻す）。"""
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
 def write_atomic(path: Union[str, Path], write, encoding: Optional[str] = "utf-8") -> None:
     """write(ファイル) で中身を書き、書き終えてから path に置き換える（encoding=None なら bytes で書く）。"""
     path = Path(path)
@@ -1227,6 +1245,8 @@ def write_atomic(path: Union[str, Path], write, encoding: Optional[str] = "utf-8
             write(f)
             f.flush()
             os.fsync(f.fileno())
+        # 一時ファイルは 0600 で作られるので、ふつうに作ったファイルと同じ権限（umask に従う）に戻す
+        os.chmod(tmp, 0o666 & ~_current_umask())
         os.replace(tmp, str(path))
     except BaseException:
         try:
