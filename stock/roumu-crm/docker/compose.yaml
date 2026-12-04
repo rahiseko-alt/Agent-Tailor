@@ -1,5 +1,6 @@
 # 労務管理CRM の起動の組み立て。frappe_docker の公式の pwd.yml（https://github.com/frappe/frappe_docker/blob/main/pwd.yml）に、
-# Frappe HR と roumu_jp を入れ、パスワードを外から渡すように変えたもの。動かすのは setup.sh から
+# Frappe HR と roumu_jp を入れ、パスワードを外から渡すように変え、HTTPS の入口（caddy、profile https）を足したもの。
+# 動かすのは setup.sh から
 services:
   backend:
     image: ${ROUMU_IMAGE:-roumu-crm:1.0.0}
@@ -11,11 +12,11 @@ services:
     volumes:
       - sites:/home/frappe/frappe-bench/sites
       - logs:/home/frappe/frappe-bench/logs
+    # データベースの root のパスワードは渡さない。動いている間は、サイト専用の利用者（sites/frontend/site_config.json）でつなぐ。
+    # root が要るのは、最初の設定（create-site）と戻す（sh setup.sh restore）ときだけ
     environment:
       DB_HOST: db
       DB_PORT: "3306"
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD を setup.sh で作ってください}
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD を setup.sh で作ってください}
     depends_on:
       configurator:
         condition: service_completed_successfully
@@ -136,7 +137,9 @@ services:
       BACKEND: backend:8000
       FRAPPE_SITE_NAME_HEADER: frontend
       SOCKETIO: websocket:9000
-      UPSTREAM_REAL_IP_ADDRESS: 127.0.0.1
+      # HTTPS の入口（caddy）を使うときは setup.sh が on にし、caddy から来た https の印と相手の IP を信じる
+      TRUST_UPSTREAM_FORWARDED_PROTO: ${ROUMU_TRUST_PROXY:-off}
+      UPSTREAM_REAL_IP_ADDRESS: ${ROUMU_REAL_IP_FROM:-127.0.0.1}
       UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
       UPSTREAM_REAL_IP_RECURSIVE: "off"
       PROXY_READ_TIMEOUT: 120
@@ -146,6 +149,26 @@ services:
       - logs:/home/frappe/frappe-bench/logs
     ports:
       - "${ROUMU_BIND:-127.0.0.1}:${ROUMU_PORT:-8080}:8080"
+
+  # 事務所の他のパソコンから開くための HTTPS の入口。sh setup.sh https のときだけ動く
+  caddy:
+    image: caddy:2.10.2-alpine
+    profiles: [https]
+    networks:
+      - frappe_network
+    depends_on:
+      - frontend
+    deploy:
+      restart_policy:
+        condition: on-failure
+    environment:
+      ROUMU_HOST: ${ROUMU_HOST:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "${ROUMU_HTTPS_BIND:-0.0.0.0}:${ROUMU_HTTPS_PORT:-8443}:8443"
 
   queue-long:
     image: ${ROUMU_IMAGE:-roumu-crm:1.0.0}
@@ -251,6 +274,8 @@ volumes:
   redis-queue-data:
   sites:
   logs:
+  caddy-data:
+  caddy-config:
 
 networks:
   frappe_network:
