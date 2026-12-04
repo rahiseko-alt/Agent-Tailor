@@ -7,6 +7,7 @@
 雇い入れから6か月、その後1年ごとに付与する（全労働日の8割以上の出勤が条件。出勤率はここでは確かめない）。
 """
 import datetime as _dt
+import math
 
 # 勤続年数 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5以上
 TABLE = {
@@ -78,6 +79,51 @@ def five_day_check(grant_date, granted_days, taken_days, today):
     if today > deadline:
         return "未達（期限切れ）", remain, deadline
     return "あと%s日" % _num(remain), remain, deadline
+
+
+def periods(grant_list):
+    """付与の並びから、直近の期間と1つ前の期間 ((付与日, 日数, 期間の終わり) か None) を返す。"""
+    def one(g):
+        return (g[0], g[1], add_months(g[0], 12) - _dt.timedelta(days=1))
+    cur = one(grant_list[-1]) if grant_list else None
+    prev = one(grant_list[-2]) if len(grant_list) >= 2 else None
+    return cur, prev
+
+
+def split_taken(apps, as_of, count_days=None):
+    """承認済みの休暇 [(始まり, 終わり, 日数)] を、基準日までに取った日数と、基準日より後の予定の日数に分ける。
+
+    基準日をまたぐ休暇は、count_days(始まり, 基準日) で基準日までの日数を数える（休日を除く数え方を渡す）。
+    渡さないときは暦の日数の割合で分け、0.5日単位で切り捨てる（取った日を多く見積もらない）。
+    """
+    taken = planned = 0
+    for start, end, days in apps:
+        days = float(days or 0)
+        if end <= as_of:
+            taken += days
+        elif start > as_of:
+            planned += days
+        else:
+            if count_days:
+                part = float(count_days(start, as_of))
+            else:
+                part = math.floor(days * ((as_of - start).days + 1) / ((end - start).days + 1) * 2) / 2
+            part = min(max(part, 0), days)
+            taken += part
+            planned += days - part
+    return _clean(taken), _clean(planned)
+
+
+def previous_status(grant_date, granted_days, taken_days, today):
+    """1つ前の期間の年5日。期限が過ぎて未達なら「前の期間 未達（N日／5日）」、ほかは空。"""
+    status, _, _ = five_day_check(grant_date, granted_days, taken_days, today)
+    if status.startswith("未達"):
+        return "前の期間 未達（%s日／5日）" % _num(taken_days)
+    return ""
+
+
+def _clean(x):
+    return int(x) if float(x).is_integer() else x
 
 
 def _num(x):

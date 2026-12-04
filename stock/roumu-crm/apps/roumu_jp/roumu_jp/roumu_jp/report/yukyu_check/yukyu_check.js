@@ -36,6 +36,9 @@ frappe.query_reports["Yukyu Check"] = {
 			const color = s.startsWith("未達") || s.startsWith("要確認") ? "red" : s.startsWith("あと") ? "orange" : s === "達成" ? "green" : "gray";
 			value = `<span class="indicator-pill ${color}">${value}</span>`;
 		}
+		if (column.fieldname === "previous" && data && data.previous) {
+			value = `<span class="indicator-pill red">${value}</span>`;
+		}
 		return value;
 	},
 };

@@ -7,6 +7,18 @@ from roumu_jp.logic.saburoku import Agreement
 WEEKDAY_INDEX = {"月曜": 0, "火曜": 1, "水曜": 2, "木曜": 3, "金曜": 4, "土曜": 5, "日曜": 6}
 
 
+def require_company(company):
+	"""この顧問先を見られる人だけを通す。
+
+	Frappe の「ユーザー権限（User Permission）」で顧問先（Company）を絞られた職員は、ほかの顧問先を見られない。
+	HR User は Company に「選ぶ（select）」の権限しか無いため、select で確かめる（ユーザー権限は同じように効く）。
+	"""
+	if not company or not frappe.db.exists("Company", company):
+		frappe.throw("顧問先「%s」が見つかりません。" % (company or ""))
+	if not frappe.has_permission("Company", "select", doc=company):
+		frappe.throw("顧問先「%s」を見る権限がありません。" % company, frappe.PermissionError)
+
+
 def kintai_rules(company):
 	c = frappe.get_cached_doc("Company", company)
 	hours = c.get("roumu_prescribed_hours") or 8

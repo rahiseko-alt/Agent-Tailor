@@ -65,3 +65,16 @@ def company_defaults(doc, method=None):
 	"""顧問先を足したとき、休日の一覧が空なら「祝日と土日」を入れる。"""
 	if not doc.get("default_holiday_list") and frappe.db.exists("Holiday List", HOLIDAY_LIST):
 		doc.default_holiday_list = HOLIDAY_LIST
+
+
+def employee_kintai_code(doc, method=None):
+	"""勤怠の社員番号は、同じ顧問先の中で1人だけにする（勤怠と社員を取り違えないため）。"""
+	code = " ".join((doc.get("roumu_kintai_code") or "").split())
+	if not code:
+		return
+	doc.roumu_kintai_code = code
+	other = frappe.db.get_value("Employee", {"company": doc.company, "roumu_kintai_code": code, "name": ["!=", doc.name]},
+								["name", "employee_name"], as_dict=True)
+	if other:
+		frappe.throw("勤怠の社員番号「%s」は、同じ顧問先の %s（%s）に使われています。社員ごとに違う番号を入れてください。"
+					 % (code, other.employee_name or other.name, other.name), title="勤怠の社員番号が重なっています")

@@ -10,7 +10,7 @@
   - 時間外が月45時間を超えられるのは年6か月まで
 - 「月100時間未満」と「2〜6か月平均80時間以内」は、特別条項の有無にかかわらず守る（労働基準法36条6項）
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass
@@ -26,24 +26,78 @@ class Agreement:
 @dataclass
 class Finding:
     level: str  # "違反" か "注意"
-    month: str
+    month: str | None  # None は月によらない（協定の設定など）
     message: str
 
 
-def check(months, agreement=None, warn_ratio=0.8, prior=()):
-    """months: [(月のラベル, 時間外の分, 法定休日労働の分)] を古い順に（協定の1年の分）。
+# 法律の上限（協定でこれより長く決めても無効。1年単位の変形労働時間制の 42・320 時間には対応していない）
+LAW_MONTHLY = 45 * 60
+LAW_YEARLY = 360 * 60
+LAW_SPECIAL_YEARLY = 720 * 60
+LAW_SPECIAL_TIMES = 6
+LAW_SPECIAL_MONTHLY = 100 * 60  # 時間外＋休日労働で月100時間未満。時間外だけの上限もこれより短くなければならない
+SETTING_MESSAGE = "協定の設定が法律の上限を超えています"
 
-    prior: その前の月（最大5か月、古い順）。2〜6か月平均は年をまたいで数えるため（結果には出さない）。
+
+def clamp(a):
+    """協定の設定を法律の上限までに抑える。返り値: (抑えた Agreement, 知らせる文の並び)。"""
+    a = replace(a)
+    msgs = []
+
+    def over(label, value, law, shown):
+        msgs.append("%s: %s が %s → 法律の上限 %s で確かめます" % (SETTING_MESSAGE, label, value, shown))
+        return law
+
+    if a.monthly_limit > LAW_MONTHLY:
+        a.monthly_limit = over("時間外の上限（月）", _h(a.monthly_limit), LAW_MONTHLY, _h(LAW_MONTHLY))
+    if a.yearly_limit > LAW_YEARLY:
+        a.yearly_limit = over("時間外の上限（年）", _h(a.yearly_limit), LAW_YEARLY, _h(LAW_YEARLY))
+    if a.special:
+        if a.special_yearly_limit > LAW_SPECIAL_YEARLY:
+            a.special_yearly_limit = over("特別条項の年の上限", _h(a.special_yearly_limit), LAW_SPECIAL_YEARLY,
+                                          _h(LAW_SPECIAL_YEARLY))
+        if a.special_times > LAW_SPECIAL_TIMES:
+            a.special_times = over("月の上限を超えられる回数", "年%d回" % a.special_times, LAW_SPECIAL_TIMES,
+                                   "年%d回" % LAW_SPECIAL_TIMES)
+        if a.special_monthly_limit >= LAW_SPECIAL_MONTHLY:
+            a.special_monthly_limit = over("特別条項の月の上限", _h(a.special_monthly_limit), 0, "月100時間未満")
+    return a, msgs
+
+
+def _ym(d):
+    return d.year * 12 + d.month - 1
+
+
+def _ym_label(k):
+    return "%d年%d月" % (k // 12, k % 12 + 1)
+
+
+def check(months, agreement=None, warn_ratio=0.8, prior=()):
+    """months: [(月のラベル, 時間外の分, 法定休日労働の分[, 期間の終わりの日付])] を古い順に（協定の1年の分）。
+
+    prior: その前の月（古い順）。2〜6か月平均は年をまたいで数えるため（結果には出さない）。
+    期間の終わりの日付があれば、2〜6か月平均を暦の月で数え、データの無い月があればその平均は「注意」にする
+    （最初のデータの月より前は数えない）。日付が無ければ、並んだ月を続いた月として数える。
+    協定の設定が法律の上限を超えていれば、法律の上限で確かめ、月によらない「注意」（month=None）を出す。
     違反と、上限の warn_ratio 以上に近づいた注意を返す。
     """
-    a = agreement or Agreement()
-    out = []
+    a, msgs = clamp(agreement or Agreement())
+    out = [Finding("注意", None, m) for m in msgs]
     over45 = 0
     total_ot = 0
     year_over = False
-    prior = list(prior)[-5:]
-    allm = prior + list(months)
-    for j, (label, ot, hol) in enumerate(months):
+    months = [tuple(m) for m in months]
+    prior = [tuple(m) for m in prior]
+    allm = prior + months
+    dated = bool(allm) and all(len(m) > 3 and m[3] for m in allm)
+    if dated:
+        by_ym = {_ym(m[3]): m[1] + m[2] for m in allm}
+        first = min(by_ym)
+    else:
+        prior = prior[-5:]
+        allm = prior + months
+    for j, m in enumerate(months):
+        label, ot, hol = m[0], m[1], m[2]
         i = j + len(prior)
         both = ot + hol
         total_ot += ot
@@ -51,13 +105,30 @@ def check(months, agreement=None, warn_ratio=0.8, prior=()):
             out.append(Finding("違反", label, "時間外＋休日労働が月100時間以上（%s）" % _h(both)))
         elif both >= 100 * 60 * warn_ratio:
             out.append(Finding("注意", label, "時間外＋休日労働が月100時間に近い（%s）" % _h(both)))
+        gaps = set()
         for n in range(2, 7):
-            if i + 1 >= n:
-                window = allm[i + 1 - n:i + 1]
-                avg = sum(o + h for _, o, h in window) / n
-                if avg > 80 * 60:
-                    out.append(Finding("違反", label, "時間外＋休日労働の%dか月平均が80時間を超える（%s）" % (n, _h(round(avg)))))
+            if dated:
+                end = _ym(m[3])
+                window = range(end - n + 1, end + 1)
+                if window[0] < first:
                     break
+                missing = [k for k in window if k not in by_ym]
+                total = sum(by_ym.get(k, 0) for k in window)
+            else:
+                if i + 1 < n:
+                    break
+                missing = []
+                total = sum(x[1] + x[2] for x in allm[i + 1 - n:i + 1])
+            avg = total / n
+            if avg > 80 * 60:
+                out.append(Finding("違反", label, "時間外＋休日労働の%dか月平均が80時間を超える（%s%s）" % (
+                    n, _h(round(avg)), "。データの無い月を0時間として" if missing else "")))
+                gaps = set()
+                break
+            gaps.update(missing)
+        if gaps:
+            out.append(Finding("注意", label, "データの無い月があるため平均を確かめられません（%s）。2〜6か月平均80時間以内は、その月の勤怠も取り込んで確かめてください"
+                               % "、".join(_ym_label(k) for k in sorted(gaps))))
         if ot > a.monthly_limit:
             over45 += 1
             if not a.special:
