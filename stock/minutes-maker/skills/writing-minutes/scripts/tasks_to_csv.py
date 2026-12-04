@@ -10,7 +10,7 @@
 
 使い方:
   python3 tasks_to_csv.py 宿題.json -o 宿題一覧.csv --base-date 2026-12-03
-  python3 tasks_to_csv.py 宿題.json -o 宿題一覧.csv --transcript 読み取り.jsonl   # 担当が文字起こしにいるかも確かめる
+  python3 tasks_to_csv.py 宿題.json -o 宿題一覧.csv --transcript 読み取り.jsonl   # 担当と出典が文字起こしにあるかも確かめる
 
 終了コード: 0 = 書き出せた / 1 = 入力が読めない・書き出せない / 2 = 指定の誤り
 """
@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from typing import Optional
 
 sys.dont_write_bytecode = True  # プラグインのフォルダに __pycache__ を作らない
@@ -111,11 +112,22 @@ def build_rows(tasks: list, base: Optional[dt.date], next_meeting: Optional[dt.d
     return rows
 
 
+_FORMULA_STARTERS = "=+-@\u2212"  # 全角の ＝＋－＠ や小さい ﹦ は NFKC でこれらになる。− は数学の引き算の記号
+
+
 def _safe_cell(value: object) -> str:
-    """Excel が式として動かさないようにする（= + - @ で始まるセルの頭に ' を付ける。OWASP の推奨どおり）。"""
+    """Excel・Google スプレッドシートが式として動かさないようにする（OWASP の推奨どおり、頭に ' を付ける）。
+
+    対象: 最初の空白でない文字が = + - @（全角の ＝＋－＠ も）のセルと、タブ・改行で始まるセル。
+    """
     text = "" if value is None else str(value)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    if text and text[0] in "=+-@\t":
+    if not text:
+        return text
+    if text[0] in "\t\n":
+        return "'" + text
+    first = text.lstrip()[:1]
+    if first and unicodedata.normalize("NFKC", first)[:1] in _FORMULA_STARTERS:
         return "'" + text
     return text
 
@@ -158,10 +170,10 @@ def squash(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def load_transcript(path: str) -> tuple:
-    """parse_transcript.py の読み取り結果（JSON Lines）から、話者の集まりと本文の一覧を返す。"""
+def load_utterances(path: str) -> list:
+    """parse_transcript.py の読み取り結果（JSON Lines）を、発言（dict）の一覧にする。"""
     text, _ = read_text(path)
-    speakers, body = set(), []
+    utterances = []
     for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
@@ -171,39 +183,225 @@ def load_transcript(path: str) -> tuple:
             die(f"読み取り結果が JSON Lines ではありません（{number}行目）: {path}。parse_transcript.py の出力（--to jsonl）を渡してください")
         if not isinstance(item, dict):
             die(f"読み取り結果の{number}行目が発言の形ではありません: {path}")
-        if item.get("speaker"):
-            speakers.add(str(item["speaker"]))
-        body.append(str(item.get("text") or ""))
-    return speakers, body
+        utterances.append(item)
+    return utterances
 
 
-def name_in_transcript(name: str, speakers: set, body: list) -> bool:
-    """名前（敬称なし）が、話者か本文に出てくるか。空白の有無は区別しない。姓だけの一致も認める。"""
+def speakers_and_body(utterances: list) -> tuple:
+    speakers = {str(u["speaker"]) for u in utterances if u.get("speaker")}
+    return speakers, [str(u.get("text") or "") for u in utterances]
+
+
+def load_transcript(path: str) -> tuple:
+    """読み取り結果から、話者の集まりと本文の一覧を返す。"""
+    return speakers_and_body(load_utterances(path))
+
+
+def names_from(value: object) -> list:
+    """参加者の欄（文字・一覧・{"社内": [...]} の形）から、名前の一覧を取り出す。"""
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        return [n for v in value.values() for n in names_from(v)]
+    if isinstance(value, list):
+        return [n for v in value for n in names_from(v)]
+    names = []
+    for n in re.split(r"[、,，/／\n]", str(value)):
+        names.extend(_split_dotted(n.strip()) if n.strip() else [])
+    return names
+
+
+_KANJI_NAME = re.compile(r"[\u4e00-\u9fff々〆ヶ]{1,4}(?:[ \u3000]+[\u4e00-\u9fff々〆ヶ]{1,4})?")
+
+
+def _split_dotted(name: str) -> list:
+    """「田中・佐藤」は2人に分ける。どの側も漢字の名前（1〜4字、「姓 名」も可）のときだけ。
+    「ジョン・スミス」のようなカタカナの名前は1人のまま。"""
+    if "・" not in name:
+        return [name]
+    parts = [p.strip() for p in name.split("・")]
+    if all(p and _KANJI_NAME.fullmatch(bare_name(p)) for p in parts):
+        return parts
+    return [name]
+
+
+def _split_person(name: str) -> tuple:
+    """（姓, 名）。空白で区切られていなければ（全体, ""）。空白の有無・全角半角の空白は区別しない。"""
+    parts = bare_name(name).split()
+    if len(parts) >= 2:
+        return squash(parts[0]), squash("".join(parts[1:]))
+    return squash(bare_name(name)), ""
+
+
+def known_people(speakers: object, participants: object = ()) -> set:
+    """話者と参加者の名前を（姓, 名）の集まりにする。名が分からない人は（姓, ""）。"""
+    people = set()
+    for name in list(speakers) + list(participants):
+        person = _split_person(str(name))
+        if person[0]:
+            people.add(person)
+    return people
+
+
+def owner_problem(name: str, people: set, body_text: str) -> Optional[str]:
+    """担当の名前（敬称なし）を、話者・参加者・本文と突き合わせる。問題なければ None、あれば要確認の文。
+
+    - 姓と名がある担当（「田中 花子」「田中花子」）は、姓と名がそろって一致する人がいるときだけ認める。
+      姓だけ同じ別の人（田中 太郎）とは一致させない。
+    - 姓だけの担当（「田中」）は姓で一致させる。ただし同じ姓の人が2人以上いれば要確認にする。
+    """
+    label = name.strip()
     whole = squash(name)
-    surname = squash(name.split()[0]) if len(name.split()) > 1 else whole
-    haystack = squash("\n".join(body)) + "\n" + "\n".join(squash(sp) for sp in speakers)
-    if whole in haystack or surname in haystack:
-        return True
-    # 「高橋恵」（空白なし）と話者「高橋 恵」・「高橋さん」: 話者の姓で始まれば同じ人とみなす
-    for speaker in speakers:
-        parts = bare_name(speaker).split()
-        speaker_surname = squash(parts[0]) if parts else ""
-        if len(speaker_surname) >= 2 and whole.startswith(speaker_surname):
-            return True
-    return False
+    not_found = f"担当「{label}」が文字起こしに見当たりません（聞き間違い・表記ゆれの可能性）"
+    surname, given = _split_person(name)
+    if not given:
+        # 空白なしの「田中花子」: 知っている人の姓（2文字以上）で始まり、その後ろに名があれば姓と名に分ける
+        for known in sorted({s for s, _ in people if len(s) >= 2}, key=len, reverse=True):
+            if whole.startswith(known) and len(whole) > len(known):
+                surname, given = known, whole[len(known):]
+                break
+    if given:
+        if (surname, given) in people or (whole, "") in people or whole in body_text:
+            return None
+        others = {f"{s} {g}" for s, g in people if s == surname and g}
+        # 空白なしで書かれた話者（「田中太郎」）も、同じ姓の別の人として数える
+        others |= {f"{surname} {s[len(surname):]}" for s, g in people if not g and s.startswith(surname) and len(s) > len(surname)}
+        others = sorted(others)
+        if others:
+            return f"担当「{label}」は、文字起こし・参加者の「{'・'.join(others)}」と名が違います（別の人かもしれません）"
+        if (surname, "") in people:
+            return f"担当「{label}」は姓だけが文字起こしにあり、名を確かめられません"
+        return not_found
+    same = {f"{s} {g}" for s, g in people if s == whole and g}
+    same |= {f"{whole} {s[len(whole):]}" for s, g in people if not g and s.startswith(whole) and len(s) > len(whole)}
+    # 本文に「田中花子さん」のように姓と名がそろって出てくる人も、同じ姓の人として数える
+    same |= {f"{whole} {g}" for g in _given_names_in_body(whole, body_text)}
+    same = sorted(same)
+    if len(same) >= 2:
+        return f"担当「{label}」と同じ姓の人が複数います（{'・'.join(same)}）。どの人か確かめてください"
+    if same or (whole, "") in people or whole in body_text:
+        return None
+    return not_found
 
 
-def check_owners(rows: list, speakers: set, body: list) -> int:
-    """宿題の担当が文字起こしに見当たらなければ、その宿題の確認すること（CSV の「要確認」の列）に足す。足した件数を返す。"""
+# 姓のすぐ後ろに来ても名ではない肩書き・呼び方。顧客の社内で使う肩書きがあればここに足す
+_TITLES = {
+    "部長", "課長", "係長", "社長", "主任", "先生", "専務", "常務", "次長", "室長", "店長", "所長", "会長",
+    "取締役", "部長代理", "課長代理", "代理", "補佐", "先輩", "後輩", "殿", "君", "くん", "ちゃん",
+}
+
+
+def _given_names_in_body(surname: str, body_text: str) -> set:
+    """本文（空白なし）で「姓＋漢字の名（1〜3字）＋さん・様・氏」と書かれた名を返す。肩書き（部長など）は除く。"""
+    found = re.findall(re.escape(surname) + r"([\u4e00-\u9fff々〆ヶ]{1,3})(?:さん|様|さま|氏|くん|君|ちゃん)", body_text)
+    return {g for g in found if g not in _TITLES}
+
+
+def _body_text(body: list) -> str:
+    return squash("\n".join(body))
+
+
+def name_in_transcript(name: str, speakers: set, body: list, participants: object = ()) -> bool:
+    """名前（敬称なし）が、話者・参加者・本文の誰かと同じ人だと言えるか。"""
+    return owner_problem(name, known_people(speakers, participants), _body_text(body)) is None
+
+
+def check_owners(rows: list, speakers: set, body: list, participants: object = ()) -> int:
+    """宿題の担当を文字起こし・参加者と突き合わせ、問題があればその宿題の確認すること（CSV の「要確認」の列）に足す。足した件数を返す。"""
+    people, body_text = known_people(speakers, participants), _body_text(body)
     added = 0
     for r in rows:
         for owner in re.split(r"[、,，/／]", r["owner"]):
             name = bare_name(owner)
             if not name or "要確認" in name or "未定" in name:
                 continue
-            if not name_in_transcript(name, speakers, body):
-                r["checks"].append(f"担当「{owner.strip()}」が文字起こしに見当たりません（聞き間違い・表記ゆれの可能性）")
+            problem = owner_problem(name, people, body_text)
+            if problem:
+                r["checks"].append(problem.replace(f"担当「{name.strip()}」", f"担当「{owner.strip()}」", 1))
                 added += 1
+    return added
+
+
+# ---------------------------------------------------------------- 出典の確かめ
+
+_TIME = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?")
+
+
+def _seconds(text: object) -> Optional[int]:
+    m = _TIME.search(str(text or ""))
+    if not m:
+        return None
+    a, b, c = m.groups()
+    return int(a) * 3600 + int(b) * 60 + int(c) if c is not None else int(a) * 60 + int(b)
+
+
+def source_problem(source: str, utterances: list) -> Optional[str]:
+    """出典（「00:12:30 山田 太郎」のような時刻と話者）が文字起こしにあるか。問題なければ None、あれば要確認の文。
+
+    時刻があれば、その時刻を含む発言を探し、話者も書かれていればその発言の話者と合うかを見る。
+    時刻が無ければ、話者が文字起こしにいるかだけを見る。中身が正しいかまでは確かめない。
+    """
+    source = (source or "").strip()
+    if not source:
+        return "出典がありません（元の発言の時刻か話者を書いてください）"
+    missing = f"出典「{source}」が文字起こしに見当たりません"
+    at = _seconds(source)
+    who_raw = bare_name(_TIME.sub("", source))
+    who = squash(who_raw)
+    speaker_of = [(u, squash(bare_name(str(u.get("speaker") or "")))) for u in utterances]
+
+    def speaker_ok(sp: str, u: dict) -> bool:
+        return not who or not sp or _same_or_surname(who_raw, bare_name(str(u.get("speaker") or "")))
+
+    has_speakers = any(sp for _, sp in speaker_of)
+    if at is None or not any(_seconds(u.get("time")) is not None for u in utterances):
+        # 時刻で探せないときは、話者だけを見る（話者の無いメモでは確かめられないので通す）
+        if not who or not has_speakers or any(sp and speaker_ok(sp, u) for u, sp in speaker_of):
+            return None
+        return missing
+    starts = sorted(b for b in (_seconds(u.get("time")) for u in utterances) if b is not None)
+    for u, sp in speaker_of:
+        begin = _seconds(u.get("time"))
+        if begin is None:
+            continue
+        finish = _seconds(u.get("end"))
+        if finish is None:
+            # 終わりの時刻が無ければ、次の発言の始まりまで（最後の発言なら、始まり以後すべて）
+            later = [b for b in starts if b > begin]
+            finish = later[0] if later else None
+        elif finish < begin:
+            finish = begin
+        if begin <= at and (finish is None or at <= finish) and speaker_ok(sp, u):
+            return None
+    return missing
+
+
+def _same_or_surname(a: str, b: str) -> bool:
+    """2つの名前（敬称なし）が同じ人を指すと言えるか。全体が同じか、短いほうが長いほうの姓とまるごと同じとき。
+    「山」は「山田 太郎」の姓ではないので一致させない。空白の無い名前は、2文字以上の頭の一致を姓とみなす。"""
+    sa, sb = squash(a), squash(b)
+    if not sa or not sb:
+        return False
+    if sa == sb:
+        return True
+    for short, long_raw in ((sa, b), (sb, a)):
+        surname, given = _split_person(long_raw)
+        if given:
+            if short == surname:
+                return True
+        elif len(short) >= 2 and len(surname) > len(short) and surname.startswith(short):
+            return True
+    return False
+
+
+def check_sources(rows: list, utterances: list) -> int:
+    """宿題の出典を文字起こしと突き合わせ、問題があればその宿題の確認することに足す。足した件数を返す。"""
+    added = 0
+    for r in rows:
+        problem = source_problem(r["source"], utterances)
+        if problem:
+            r["checks"].append(problem)
+            added += 1
     return added
 
 
@@ -240,7 +438,10 @@ def main(argv: Optional[list] = None) -> int:
     nxt = args.next_meeting or nxt
     rows = build_rows(extract_tasks(data), base, nxt)
     if args.transcript:
-        check_owners(rows, *load_transcript(args.transcript))
+        utterances = load_utterances(args.transcript)
+        participants = names_from(get_field(data, "participants")) if isinstance(data, dict) else []
+        check_owners(rows, *speakers_and_body(utterances), participants)
+        check_sources(rows, utterances)
     write_csv(args.output, rows, overwrite=args.overwrite)
     unsure = sum(1 for r in rows if r["checks"])
     where = "画面" if args.output == "-" else args.output

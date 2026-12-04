@@ -9,6 +9,8 @@ Python 3.8 以上の標準ライブラリだけで動く。書類の読み取り
   python3 invoice_tally.py number T8700110005901         登録番号の形と検査用の数字を確かめる
   python3 invoice_tally.py check  <記録のフォルダか JSON>  検査だけ（ファイルは作らない）
   python3 invoice_tally.py run    <記録> -o <出力フォルダ>  検査 + 一覧 CSV + 月別・取引先別の集計 CSV
+                                   [--exclude <source_file>]  重複と決めた書類を集計から外す
+                                   [--confirm <source_file>]  保留の書類を、利用者が確かめたうえで集計に入れる
   python3 invoice_tally.py csv    <記録> -o <CSV のファイル> 一覧 CSV だけ
   python3 invoice_tally.py summary <記録> [-o <出力フォルダ>] 集計だけ
   python3 invoice_tally.py drive-copy <ファイル> --name … --id … --url … --purpose … --base <作業の親フォルダ>
@@ -20,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import sys
 from datetime import date
 from pathlib import Path
@@ -76,30 +77,42 @@ class Loaded(NamedTuple):
     tallied: List[core.Record]          # 集計に使う書類（--exclude で外したものを除く）
     related: List[core.Duplicate]       # 重複の候補と打ち消しの組
     variants: List[core.NameVariant]    # 同じ登録番号で取引先名が違う組
+    shared: List[core.SharedName]       # 同じ取引先名で登録番号が違う組
 
 
 def _load(args) -> Loaded:
     """記録を読んで検査し、外す書類に印を付けてから、重複の候補と打ち消しの組・取引先名の違いを各記録に書く。"""
-    records = core.load_records(args.records, today=_parse_today(getattr(args, "today", None)))
-    tallied = _apply_exclude(records, getattr(args, "exclude", None) or [])
+    max_mb = getattr(args, "max_file_mb", None) or core.DEFAULT_MAX_FILE_MB
+    records = core.load_records(args.records, today=_parse_today(getattr(args, "today", None)),
+                                max_records=getattr(args, "max_records", None) or core.DEFAULT_MAX_RECORDS,
+                                max_file_bytes=int(max_mb * 1024 * 1024))
+    tallied = _apply_choices(records, getattr(args, "exclude", None) or [], getattr(args, "confirm", None) or [])
     related = core.find_duplicates(records)
     core.mark_duplicates(related)
     variants = core.find_name_variants(records)
     core.mark_name_variants(variants)
-    return Loaded(records, tallied, related, variants)
+    shared = core.find_shared_names(records)
+    core.mark_shared_names(shared)
+    return Loaded(records, tallied, related, variants, shared)
 
 
-def _apply_exclude(records: List[core.Record], exclude: Sequence[str]) -> List[core.Record]:
-    """利用者が外すと決めた書類に印を付け、集計に使う記録を返す。"""
-    if not exclude:
-        return records
+def _apply_choices(records: List[core.Record], exclude: Sequence[str], confirm: Sequence[str]) -> List[core.Record]:
+    """利用者が外すと決めた書類と、確かめて入れると決めた書類に印を付け、集計に使う記録を返す。
+
+    目印は記録の source_file（1回のまとめの中で重ならない）。
+    """
     names = {r.source_file for r in records}
-    missing = [name for name in exclude if name not in names]
-    if missing:
-        raise core.InputError("集計から外すファイル名が記録にありません: " + ", ".join(missing))
-    excluded = set(exclude)
+    for what, chosen in (("集計から外す", exclude), ("確かめて集計に入れる", confirm)):
+        missing = [name for name in chosen if name not in names]
+        if missing:
+            raise core.InputError(f"{what}ファイル名が記録にありません: " + ", ".join(missing)
+                                  + "。一覧の「ファイル名」の列（記録の source_file）のとおりに書いてください")
+    both = sorted(set(exclude) & set(confirm))
+    if both:
+        raise core.InputError("同じ書類を、外す指定と入れる指定の両方に書いています: " + ", ".join(both))
     for r in records:
-        r.excluded = r.source_file in excluded
+        r.excluded = r.source_file in set(exclude)
+        r.confirmed = r.source_file in set(confirm)
     return [r for r in records if not r.excluded]
 
 
@@ -121,7 +134,8 @@ def _files(d: core.Duplicate) -> str:
     return " と ".join(core.file_label(r) for r in d.records)
 
 
-def _problem_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate]) -> List[str]:
+def _problem_lines(records: Sequence[core.Record], related: Sequence[core.Duplicate],
+                   shared: Sequence[core.SharedName] = ()) -> List[str]:
     lines: List[str] = []
     for d in related:
         if not d.is_duplicate:
@@ -129,15 +143,17 @@ def _problem_lines(records: Sequence[core.Record], related: Sequence[core.Duplic
         if d.resolved:
             advice = "外し済みのため、二重には計上していません"
         elif d.level == core.DUP_SURE:
-            advice = "二重に計上しないよう、どれを集計から外すか決めてください"
+            advice = "二重に計上しないよう、どれを集計から外すか決めてください（決まるまで保留にしています）"
         else:
-            advice = "同じ書類を二度読み込んでいないか確かめてください"
+            advice = "同じ書類を二度読み込んでいないか確かめてください（決まるまで保留にしています）"
         lines.append(f"- [{d.level}] {_files(d)}: {d.reason}。{advice}")
     for level in (core.ERROR, core.CHECK):
         for r in records:
             for issue in r.issues:
                 if issue.level == level and issue.kind == "":
                     lines.append(f"- [{level}] {_label(r)}: {issue.message}")
+    for s in shared:
+        lines.append(f"- [要確認] {' と '.join(r.source_file for r in s.records)}: {core.shared_name_message(s)}")
     return lines
 
 
@@ -159,11 +175,12 @@ def _money(value) -> str:
 
 def _table(rows: Sequence[core.TallyRow], first: str) -> List[str]:
     head = [first, "件数", "10%対象(税抜)", "10%消費税", "8%対象(軽減・税抜)", "8%消費税(軽減)",
-            "対象外・非課税", "合計(税込)", "源泉徴収税額"]
+            "対象外・非課税", "合計(税込)", "源泉徴収税額", "保留の件数", "保留の合計(税込)", "金額不足の件数"]
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for row in rows:
         label = row.label + (f" {row.registration}" if row.registration else "")
-        cells = [label, f"{row.count}"] + [_money(row.sums[k]) for k in core.SUM_KEYS]
+        cells = ([label, f"{row.count}"] + [_money(row.sums[k]) for k in core.SUM_KEYS]
+                 + [f"{row.held}", _money(row.held_total), f"{row.pending}"])
         out.append("| " + " | ".join(cells) + " |")
     return out
 
@@ -181,7 +198,7 @@ def format_report(loaded: Loaded, with_tally: bool = False) -> str:
              f"（OK {counts[core.RESULT_OK]}件・要確認 {counts[core.CHECK]}件・誤り {counts[core.ERROR]}件・"
              f"重複の候補 {len(duplicates)}組" + (f"、うち外し済み {resolved}組" if resolved else "") + "）", ""]
 
-    problems = _problem_lines(records, related)
+    problems = _problem_lines(records, related, loaded.shared)
     lines.append("## 先に確かめてほしいこと")
     lines.extend(problems or ["- ありません"])
     lines.append("")
@@ -193,6 +210,9 @@ def format_report(loaded: Loaded, with_tally: bool = False) -> str:
         lines.append("")
 
     if tallied is not None:
+        lines.append("表の金額は、確認済みの書類（問題が無いか、確かめて入れると決めた書類）だけを足しています。"
+                     "【誤り】や、決まっていない重複の候補は「保留」として、件数と合計を別に数えています。")
+        lines.append("")
         lines.append("## 月別（発行日の月）")
         lines.extend(_table(core.tally(tallied, "month"), "月"))
         lines.append("")
@@ -201,10 +221,15 @@ def format_report(loaded: Loaded, with_tally: bool = False) -> str:
         lines.append("")
         lines.append("## 全体")
         lines.extend(_table([core.grand_total(tallied)], "全体"))
-        wrong = [r.source_file for r in tallied if r.complete and r.result == core.ERROR]
+        held = [r for r in tallied if r.tally_status == core.HELD]
+        if held:
+            lines.append(f"- 保留にした書類（{len(held)}件）: "
+                         + ", ".join(f"{r.source_file}（{'・'.join(r.hold_reasons)}）" for r in held)
+                         + "。確認済みの合計には入れていません。元の書類で確かめ、二重なら外し、"
+                         "書類のとおりで入れてよければ、その書類を「確かめて入れる」と指定します")
+        wrong = [r.source_file for r in tallied if r.tally_status == core.INCLUDED and r.result == core.ERROR]
         if wrong:
-            lines.append(f"- 【誤り】があるまま合計に入れた書類（{len(wrong)}件）: " + ", ".join(wrong)
-                         + "。元の書類で確かめてください")
+            lines.append(f"- 確かめて【誤り】のまま合計に入れた書類（{len(wrong)}件）: " + ", ".join(wrong))
         pending = [r.source_file for r in tallied if not r.complete]
         if pending:
             lines.append(f"- 金額が読めない・決められないため合計に入れていない書類（{len(pending)}件）: "
@@ -358,9 +383,10 @@ def cmd_drive_copy(args) -> int:
                                   "ドライブ上のファイル名を変えて写してください")
     folder.mkdir(parents=True, exist_ok=True)
     copy = folder / (_folder_name(args.name) + source.suffix)
-    shutil.copyfile(source, copy)
+    data = source.read_bytes()
+    core.write_atomic(copy, lambda f: f.write(data), encoding=None)
     synced = _parse_today(args.today).isoformat()
-    readme.write_text("\n".join([
+    text = "\n".join([
         f"# ドライブの写し: {_cell(args.name)}",
         "",
         "| 項目 | 中身 |",
@@ -374,10 +400,25 @@ def cmd_drive_copy(args) -> int:
         "",
         "ドライブの同じファイルを作ったり直したりしたときは、同じ回のうちにこの写しも更新する。",
         "",
-    ]), encoding="utf-8")
+    ])
+    core.write_atomic(readme, lambda f: f.write(text))
     print(f"写しを残しました: {copy}")
     print(f"説明: {readme}")
     return EXIT_OK
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("1 以上の数にしてください")
+    return value
+
+
+def positive_float(text: str) -> float:
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError("0 より大きい数にしてください")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -404,6 +445,10 @@ def build_parser() -> argparse.ArgumentParser:
     def add_records(p: argparse.ArgumentParser) -> None:
         p.add_argument("records", metavar="記録", help="1件1ファイルの JSON が入ったフォルダ、または JSON のファイル")
         add_today(p)
+        p.add_argument("--max-records", type=positive_int, metavar="件数",
+                       help=f"1回に読む記録の上限（既定 {core.DEFAULT_MAX_RECORDS}件）")
+        p.add_argument("--max-file-mb", type=positive_float, metavar="MB",
+                       help=f"記録のファイル1つの大きさの上限（既定 {core.DEFAULT_MAX_FILE_MB}MB）")
 
     def add_output_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("--for-sheets", "--no-bom", dest="for_sheets", action="store_true",
@@ -414,6 +459,9 @@ def build_parser() -> argparse.ArgumentParser:
     def add_exclude(p: argparse.ArgumentParser) -> None:
         p.add_argument("--exclude", action="append", default=[], metavar="ファイル名",
                        help="集計から外す書類（重複と決めたものなど）。記録の source_file の値。何度でも書ける")
+        p.add_argument("--confirm", action="append", default=[], metavar="ファイル名",
+                       help="保留の書類（【誤り】・重複の候補）を、利用者が確かめたうえで集計に入れる。"
+                            "記録の source_file の値。何度でも書ける")
 
     p = sub.add_parser("check", help="検査だけ行う（ファイルは作らない）")
     add_records(p)

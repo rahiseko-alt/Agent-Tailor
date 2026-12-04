@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
+import tempfile
 import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -62,13 +64,13 @@ CSV_COLUMNS = [
     "10%対象（税抜）", "10%消費税", "8%対象（軽減・税抜）", "8%消費税（軽減）", "対象外・非課税",
     "合計（税込）", "源泉徴収税額", "差引支払額", "検査結果", "集計に入れたか", "確認メモ",
 ]
-INCLUDED, EXCLUDED, INCOMPLETE = "入れた", "外した", "金額不足"
+INCLUDED, EXCLUDED, INCOMPLETE, HELD = "入れた", "外した", "金額不足", "保留"
 # 集計の CSV の列
 SUMMARY_COLUMNS_MONTH = ["月"]
 SUMMARY_COLUMNS_VENDOR = ["取引先名", "登録番号"]
 SUMMARY_VALUE_COLUMNS = [
     "件数", "10%対象（税抜）", "10%消費税", "8%対象（軽減・税抜）", "8%消費税（軽減）",
-    "対象外・非課税", "合計（税込）", "源泉徴収税額", "合計に入れていない件数",
+    "対象外・非課税", "合計（税込）", "源泉徴収税額", "保留の件数", "保留の合計（税込）", "金額不足の件数",
 ]
 SUM_KEYS = ("net10", "tax10", "net8", "tax8", "non_taxable", "total", "withholding")
 
@@ -80,6 +82,11 @@ BASIS_WORDS = {"税抜": BASIS_EXCLUDED, "税抜き": BASIS_EXCLUDED, "外税": 
 # (記録のキーの頭, 税率, 表示名)
 RATES = (("rate10", Decimal(10), "10%"), ("rate8", Decimal(8), "8%（軽減）"))
 ROUNDINGS = (("切り捨て", ROUND_DOWN), ("四捨五入", ROUND_HALF_UP), ("切り上げ", ROUND_UP))
+
+# 1回に読む量の上限（読み違いや指定の誤りで、とても大きなものを読み込まないため）。
+# 上げるときは、命令に --max-records <件数> や --max-file-mb <MB> を付ける。
+DEFAULT_MAX_RECORDS = 1000
+DEFAULT_MAX_FILE_MB = 5
 
 LOOKUP_URL = "https://www.invoice-kohyo.nta.go.jp/regno-search/detail?selRegNo={digits}"
 
@@ -118,14 +125,30 @@ class Record:
     complete: bool                   # 集計に入れられるか（金額がすべてそろい、税抜と税込が決まっている）
     notes: str = ""                  # 記録の notes（書類について気づいたこと）
     excluded: bool = False           # 利用者の指定で集計から外したか
+    confirmed: bool = False          # 利用者が確かめて、集計に入れると決めたか（--confirm）
     issues: List[Issue] = field(default_factory=list)
 
     @property
+    def hold_reasons(self) -> List[str]:
+        """確認済みの合計に入れずに保留にする理由（【誤り】・決まっていない重複の候補）。利用者が確かめたものは無し。"""
+        if self.confirmed:
+            return []
+        reasons = []
+        if any(i.level == ERROR for i in self.issues):
+            reasons.append("誤り")
+        if any(i.kind == "duplicate" and i.level == CHECK for i in self.issues):
+            reasons.append("重複の候補")
+        return reasons
+
+    @property
     def tally_status(self) -> str:
-        """集計に入れたか: 入れた・外した（利用者の指定）・金額不足（読めない・決められない金額がある）。"""
+        """集計に入れたか: 入れた・外した（利用者の指定）・金額不足（読めない・決められない金額がある）・
+        保留（【誤り】か、決まっていない重複の候補。利用者が確かめるまで確認済みの合計に入れない）。"""
         if self.excluded:
             return EXCLUDED
-        return INCLUDED if self.complete else INCOMPLETE
+        if not self.complete:
+            return INCOMPLETE
+        return HELD if self.hold_reasons else INCLUDED
 
     @property
     def result(self) -> str:
@@ -676,10 +699,12 @@ def _records_from_json(data, origin: str) -> List[Tuple[dict, str]]:
     raise InputError(f"{origin} は記録（{{ }}）か記録の並び（[ ]）にしてください")
 
 
-def load_raw(path: Union[str, Path]) -> List[Tuple[dict, str]]:
+def load_raw(path: Union[str, Path], max_records: int = DEFAULT_MAX_RECORDS,
+             max_file_bytes: int = DEFAULT_MAX_FILE_MB * 1024 * 1024) -> List[Tuple[dict, str]]:
     """JSON のファイル1つ、または *.json の入ったフォルダから記録を読む。
 
     1つでも読めないファイルや知らない項目名があれば InputError で止める（黙って抜けを作らない）。
+    記録の数が max_records を、ファイル1つの大きさが max_file_bytes を超えても止める。
     """
     path = Path(path)
     if path.is_dir():
@@ -692,7 +717,17 @@ def load_raw(path: Union[str, Path]) -> List[Tuple[dict, str]]:
         raise InputError(f"記録が見つかりません: {path}")
 
     items: List[Tuple[dict, str]] = []
+    if len(files) > max_records:
+        raise InputError(_too_many(len(files), max_records))
     for file in files:
+        try:
+            size = file.stat().st_size
+        except OSError as exc:
+            raise InputError(f"{file.name} を開けません（{exc.strerror}）") from None
+        if size > max_file_bytes:
+            raise InputError(f"{file.name} が大きすぎます（{size / 1024 / 1024:.1f}MB。上限は "
+                             f"{max_file_bytes / 1024 / 1024:g}MB）。記録は書類1枚ごとのファイルに分けてください。"
+                             "どうしても1つのファイルで読むときは --max-file-mb <MB> を付けて上限を上げます")
         try:
             text = file.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError:
@@ -707,6 +742,8 @@ def load_raw(path: Union[str, Path]) -> List[Tuple[dict, str]]:
             raise InputError(f"{file.name} の JSON の書き方が正しくありません"
                              f"（{exc.lineno}行目 {exc.colno}文字目）") from None
         items.extend(_records_from_json(data, file.name))
+        if len(items) > max_records:
+            raise InputError(_too_many(len(items), max_records, at_least=True))
 
     if not items:
         raise InputError("書類の記録が1件もありません")
@@ -718,10 +755,20 @@ def load_raw(path: Union[str, Path]) -> List[Tuple[dict, str]]:
     return items
 
 
-def load_records(path: Union[str, Path], today: Optional[date] = None) -> List[Record]:
-    """記録を読み、1件ずつ検査する。同じファイル名の記録が2つあれば InputError。"""
+def _too_many(count: int, limit: int, at_least: bool = False) -> str:
+    return (f"記録が多すぎます（{count}件{'以上' if at_least else ''}。1回の上限は {limit}件）。"
+            "月ごとなどに分けてまとめてください。分けられないときは --max-records <件数> を付けて上限を上げます")
+
+
+def load_records(path: Union[str, Path], today: Optional[date] = None, max_records: int = DEFAULT_MAX_RECORDS,
+                 max_file_bytes: int = DEFAULT_MAX_FILE_MB * 1024 * 1024) -> List[Record]:
+    """記録を読み、1件ずつ検査する。同じファイル名の記録が2つあれば InputError。
+
+    source_file は1回のまとめの中で重ならないので、集計から外す・入れる指定（--exclude・--confirm）の目印になる。
+    """
     today = today or date.today()
-    records = [build_record(item, origin, today) for item, origin in load_raw(path)]
+    records = [build_record(item, origin, today)
+               for item, origin in load_raw(path, max_records=max_records, max_file_bytes=max_file_bytes)]
     seen: Dict[str, str] = {}
     for r in records:
         if r.source_file in seen:
@@ -779,8 +826,9 @@ class Duplicate:
 
     @property
     def resolved(self) -> bool:
-        """重複の組のうち、集計に残っているのが1件以下（利用者が外して片づけた）か。"""
-        return self.is_duplicate and sum(1 for r in self.records if not r.excluded) <= 1
+        """重複の組が片づいたか: 集計に残っているのが1件以下（利用者が外した）か、残りをすべて利用者が確かめて入れたか。"""
+        left = [r for r in self.records if not r.excluded]
+        return self.is_duplicate and (len(left) <= 1 or all(r.confirmed for r in left))
 
 
 DUP_SURE = "重複"
@@ -804,6 +852,25 @@ class _Groups:
         self.parent[self.find(id(a))] = self.find(id(b))
 
 
+def _registrations_by_name(records: Sequence[Record]) -> "OrderedDict[str, List[str]]":
+    """取引先名の形ごとに、検査に通った登録番号を出てきた順に重ならないよう並べる。"""
+    found: "OrderedDict[str, List[str]]" = OrderedDict()
+    for r in records:
+        if r.registration_digits and r.vendor_key:
+            regs = found.setdefault(r.vendor_key, [])
+            if r.registration_digits not in regs:
+                regs.append(r.registration_digits)
+    return found
+
+
+def _name_to_registration(records: Sequence[Record]) -> Dict[str, str]:
+    """登録番号の無い書類を、同じ名前の書類の登録番号に結びつけるための表。
+
+    同じ名前に違う登録番号が2つ以上あるときは、どちらの取引先か決められないので結びつけない。
+    """
+    return {name: regs[0] for name, regs in _registrations_by_name(records).items() if len(regs) == 1}
+
+
 def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
     """同じ取引先の書類どうしを比べ、重複・重複の疑い・打ち消しの組を探す。消さずに知らせるだけ。
 
@@ -813,12 +880,12 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
       - 書き方が違う（1-2 と 12、INV-1-0 と INV-10 など）なら「重複の疑い」（両方の書き方を見せる）
       - それ以外は「重複」
     番号が同じでなくても、発行日と合計が同じなら「重複の疑い」。
-    取引先は、登録番号が検査に通っていれば番号で、無ければ名前の形で比べる。同じ2件を二度は知らせない。
+    取引先は、登録番号が検査に通っていれば番号で、無ければ名前の形で比べる。同じ名前に違う登録番号が
+    あるときは、番号の無い書類を、その名前のどの登録番号の書類とも比べる（どちらの取引先か決められない
+    ので、見逃して二重に数えないため）。同じ2件を二度は知らせない。
     """
-    name_to_reg: Dict[str, str] = {}
-    for r in records:
-        if r.registration_digits and r.vendor_key:
-            name_to_reg.setdefault(r.vendor_key, r.registration_digits)
+    name_to_reg = _name_to_registration(records)
+    regs_by_name = _registrations_by_name(records)
 
     def same_vendor_key(r: Record) -> Optional[str]:
         if r.registration_digits:
@@ -843,38 +910,58 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
         if vkey:
             buckets.setdefault(vkey, []).append(r)
 
+    order = {id(r): n for n, r in enumerate(records)}
+    pairs: List[Tuple[Record, Record]] = [pair for group in buckets.values() for pair in combinations(group, 2)]
+    # 同じ名前に登録番号が2つ以上: 番号の無い書類は、名前の組に入れたうえで、どの番号の組とも比べる
+    for r in records:
+        regs = regs_by_name.get(r.vendor_key) if not r.registration_digits and r.vendor_key else None
+        if not regs or len(regs) < 2:
+            continue
+        for reg in regs:
+            for other in buckets.get("番号:" + reg, []):
+                pairs.append((r, other) if order[id(r)] < order[id(other)] else (other, r))
+
+    def unclear(r: Record) -> bool:
+        """登録番号が無く、同じ名前に登録番号が2つ以上ある（どちらの取引先か決められない）書類か。"""
+        return not r.registration_digits and len(regs_by_name.get(r.vendor_key, ())) >= 2
+
     sure = _Groups(records)
     sure_pairs: List[Tuple[Record, Record]] = []
+    # 番号の無い書類と、番号のある書類の「重複」の組は後で決める（番号の違う2件を、間接に1つの組にしないため）
+    deferred: List[Tuple[Record, Record]] = []
     found: List[Duplicate] = []
-    for group in buckets.values():
-        for a, b in combinations(group, 2):
-            ta, tb = total_of(a), total_of(b)
-            date_differs = bool(a.issue_date and b.issue_date and a.issue_date != b.issue_date)
-            total_differs = ta is not None and tb is not None and ta != tb
-            na, nb = number_key(a), number_key(b)
-            if na and na == nb:
-                same_shape = _number_shape(a.invoice_number) == _number_shape(b.invoice_number)
-                numbers = (f"請求書番号（{a.invoice_number}）" if same_shape
-                           else f"請求書番号（{a.invoice_number} と {b.invoice_number}）")
-                if ta is not None and tb is not None and ta * tb < 0:
-                    found.append(Duplicate(OFFSET, f"同じ{numbers}で、合計の符号が逆"
-                                                   f"（{yen(ta)} と {yen(tb)}）。返品・訂正の可能性があります", [a, b]))
-                elif date_differs and total_differs:
-                    reason = (f"同じ取引先・同じ{numbers}ですが、"
-                              "発行日も合計も違います。番号の振り直しの可能性があります")
-                    found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
-                elif not same_shape:
-                    reason = (f"同じ取引先で、{numbers}の書き方だけが違います"
-                              "（ハイフン・空白・頭の0などを除くと同じ）。同じ番号か、別の番号か確かめてください")
-                    found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
-                else:
-                    sure.join(a, b)
-                    sure_pairs.append((a, b))
-            elif a.issue_date and a.issue_date == b.issue_date and ta is not None and ta == tb:
-                reason = f"同じ取引先・同じ発行日（{a.issue_date.isoformat()}）・同じ合計（{yen(ta)}）"
-                if na and nb:
-                    reason += "。請求書番号は別々なので、別の取引の可能性もあります"
+    for a, b in pairs:
+        ta, tb = total_of(a), total_of(b)
+        date_differs = bool(a.issue_date and b.issue_date and a.issue_date != b.issue_date)
+        total_differs = ta is not None and tb is not None and ta != tb
+        na, nb = number_key(a), number_key(b)
+        if na and na == nb:
+            same_shape = _number_shape(a.invoice_number) == _number_shape(b.invoice_number)
+            numbers = (f"請求書番号（{a.invoice_number}）" if same_shape
+                       else f"請求書番号（{a.invoice_number} と {b.invoice_number}）")
+            if ta is not None and tb is not None and ta * tb < 0:
+                found.append(Duplicate(OFFSET, f"同じ{numbers}で、合計の符号が逆"
+                                               f"（{yen(ta)} と {yen(tb)}）。返品・訂正の可能性があります", [a, b]))
+            elif date_differs and total_differs:
+                reason = (f"同じ取引先・同じ{numbers}ですが、"
+                          "発行日も合計も違います。番号の振り直しの可能性があります")
                 found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+            elif not same_shape:
+                reason = (f"同じ取引先で、{numbers}の書き方だけが違います"
+                          "（ハイフン・空白・頭の0などを除くと同じ）。同じ番号か、別の番号か確かめてください")
+                found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+            elif unclear(a) != unclear(b):
+                deferred.append((a, b) if unclear(a) else (b, a))
+            else:
+                sure.join(a, b)
+                sure_pairs.append((a, b))
+        elif a.issue_date and a.issue_date == b.issue_date and ta is not None and ta == tb:
+            reason = f"同じ取引先・同じ発行日（{a.issue_date.isoformat()}）・同じ合計（{yen(ta)}）"
+            if na and nb:
+                reason += "。請求書番号は別々なので、別の取引の可能性もあります"
+            found.append(Duplicate(DUP_MAYBE, reason, [a, b]))
+
+    found = _settle_unclear(deferred, sure, sure_pairs, order, name_to_reg) + found
 
     clusters: "OrderedDict[int, List[Record]]" = OrderedDict()
     for a, b in sure_pairs:
@@ -882,12 +969,47 @@ def find_duplicates(records: Sequence[Record]) -> List[Duplicate]:
         for r in (a, b):
             if all(r is not c for c in cluster):
                 cluster.append(r)
-    order = {id(r): n for n, r in enumerate(records)}
     sure_found = []
     for cluster in clusters.values():
         cluster.sort(key=lambda r: order[id(r)])
         sure_found.append(Duplicate(DUP_SURE, f"同じ取引先・同じ請求書番号（{cluster[0].invoice_number}）", cluster))
     return sure_found + found
+
+
+def _settle_unclear(deferred: Sequence[Tuple[Record, Record]], sure: "_Groups",
+                    sure_pairs: List[Tuple[Record, Record]], order: Dict[int, int],
+                    name_to_reg: Dict[str, str]) -> List[Duplicate]:
+    """登録番号の無い書類と、番号のある書類の「重複」の組を決める。
+
+    番号の無い書類（とその「重複」の仲間）の相手が1つの登録番号だけなら、これまでどおり「重複」にまとめる。
+    相手の登録番号が2つ以上なら、どちらの取引先か決められないので、1組ずつ「重複の疑い」にする
+    （番号の違う書類どうしを同じ「重複」の組に入れず、別の取引先の書類を外させないため）。
+    """
+    def reg_of(r: Record) -> Optional[str]:
+        """その書類に効く登録番号（書類に無ければ、別の名前で結びついた番号）。"""
+        return r.registration_digits or (name_to_reg.get(r.vendor_key) if r.vendor_key else None)
+
+    by_group: "OrderedDict[int, List[Tuple[Record, Record]]]" = OrderedDict()
+    for unclear_doc, other in deferred:
+        by_group.setdefault(sure.find(id(unclear_doc)), []).append((unclear_doc, other))
+    found: List[Duplicate] = []
+    for pairs in by_group.values():
+        if len({reg_of(other) for _, other in pairs}) == 1:
+            for a, b in pairs:
+                sure.join(a, b)
+                sure_pairs.append((a, b) if order[id(a)] < order[id(b)] else (b, a))
+            continue
+        for unclear_doc, other in pairs:
+            partners = [o for u, o in pairs if u is unclear_doc]
+            listed = " と ".join(f"{o.source_file}（登録番号 T{reg_of(o)}）" if reg_of(o) else o.source_file
+                                for o in partners)
+            reason = (f"同じ取引先名・同じ請求書番号（{unclear_doc.invoice_number}）ですが、"
+                      f"{unclear_doc.source_file} には登録番号が無く、どちらの取引先か決められません。"
+                      f"{unclear_doc.source_file} は {listed} のどちらかと重複の疑いがあります"
+                      "（登録番号の違う書類どうしは、別の取引先の可能性があります）")
+            members = sorted([unclear_doc, other], key=lambda r: order[id(r)])
+            found.append(Duplicate(DUP_MAYBE, reason, members))
+    return found
 
 
 def _names_in_order(records: Sequence[Record]) -> List[str]:
@@ -935,6 +1057,39 @@ def name_variant_message(v: NameVariant) -> str:
             "店名と会社名の違いなら問題ありません。別の取引先なら、登録番号の読み違いの疑いがあります")
 
 
+@dataclass
+class SharedName:
+    name: str                  # 取引先名（最初に出てきた書き方）
+    registrations: List[str]   # T と 13桁
+    records: List[Record]
+
+
+def find_shared_names(records: Sequence[Record]) -> List[SharedName]:
+    """同じ取引先名（株式会社・㈱などの違いを除く）なのに、違う登録番号がある書類の組を探す。
+
+    別の取引先が同じ名前のこともあれば、登録番号の読み違いのこともある。取引先別の集計では番号ごとに分ける。
+    """
+    found = []
+    for name, regs in _registrations_by_name(records).items():
+        if len(regs) > 1:
+            members = [r for r in records if r.vendor_key == name]
+            found.append(SharedName(members[0].display_name, ["T" + d for d in regs], members))
+    return found
+
+
+def shared_name_message(s: SharedName) -> str:
+    return (f"同じ取引先名「{s.name}」に、違う登録番号があります（{'・'.join(s.registrations)}）。"
+            "別の取引先なら問題ありません（取引先別の集計は番号ごとに分けています）。"
+            "同じ取引先なら、登録番号の読み違いの疑いがあります。登録番号の無い書類は、どちらの取引先か決めずに名前で数えています")
+
+
+def mark_shared_names(shared: Sequence[SharedName]) -> None:
+    """同じ名前で登録番号が違う組を、それぞれの記録の確認メモに【要確認】として書く。"""
+    for s in shared:
+        for r in s.records:
+            r.issues.append(Issue(CHECK, shared_name_message(s), kind="regs"))
+
+
 EXCLUDED_MARK = "（外し済み）"
 
 
@@ -954,9 +1109,15 @@ def mark_duplicates(duplicates: Sequence[Duplicate]) -> None:
             message = f"{d.level}: {others} と{d.reason}"
             if r.excluded:
                 message += "。この書類は集計から外し済み"
+            elif d.resolved and r.confirmed and sum(1 for o in d.records if not o.excluded) > 1:
+                message += "。確かめて別の書類と決めたため、集計に入れています"
             elif d.resolved:
                 message += "。ほかの書類を集計から外し済みのため、二重には計上していません"
-            level = CHECK if d.is_duplicate and not d.resolved else NOTE
+            elif r.confirmed:
+                message += "。この書類は確かめて集計に入れています"
+            else:
+                message += "。どれを外すか決まるまで、集計の金額には入れず保留にしています"
+            level = CHECK if d.is_duplicate and not d.resolved and not r.confirmed else NOTE
             r.issues.append(Issue(level, message, kind="duplicate"))
 
 
@@ -968,13 +1129,23 @@ class TallyRow:
     label: str
     registration: str = ""
     count: int = 0
-    pending: int = 0
+    pending: int = 0                 # 金額不足（読めない・決められない金額がある）
+    held: int = 0                    # 保留（【誤り】か、決まっていない重複の候補）
+    held_total: Decimal = Decimal(0)  # 保留にした書類の合計（税込）
     sums: Dict[str, Decimal] = field(default_factory=lambda: {k: Decimal(0) for k in SUM_KEYS})
 
     def add(self, record: Record) -> None:
+        """1件を数える。金額を足すのは、問題が無いか利用者が確かめた書類（「入れた」）だけ。"""
         self.count += 1
-        if not record.complete:
+        status = record.tally_status
+        if status == INCOMPLETE:
             self.pending += 1
+            return
+        if status == HELD:
+            self.held += 1
+            total = record.nums.get("total")
+            if isinstance(total, Decimal):
+                self.held_total += total
             return
         for key in SUM_KEYS:
             value = record.nums.get(key)
@@ -988,7 +1159,8 @@ UNKNOWN_MONTH = "日付不明"
 def tally(records: Sequence[Record], by: str) -> List[TallyRow]:
     """発行日の月ごと（by="month"）か取引先ごと（by="vendor"）に足し上げる。
 
-    金額が読めない・決められない記録は件数にだけ数え、金額は足さない（「合計に入れていない件数」）。
+    金額が読めない・決められない記録は件数にだけ数え、金額は足さない（「金額不足の件数」）。
+    【誤り】や決まっていない重複の候補は、確認済みの金額に足さず「保留」として件数と合計を別に数える。
     """
     rows: "OrderedDict[str, TallyRow]" = OrderedDict()
     if by == "month":
@@ -997,10 +1169,7 @@ def tally(records: Sequence[Record], by: str) -> List[TallyRow]:
             rows.setdefault(key, TallyRow(label=key)).add(r)
         return sorted(rows.values(), key=lambda row: (row.label == UNKNOWN_MONTH, row.label))
     if by == "vendor":
-        name_to_reg: Dict[str, str] = {}
-        for r in records:
-            if r.registration_digits and r.vendor_key:
-                name_to_reg.setdefault(r.vendor_key, r.registration_digits)
+        name_to_reg = _name_to_registration(records)
         members: Dict[str, List[Record]] = {}
         for r in records:
             reg = r.registration_digits or (name_to_reg.get(r.vendor_key) if r.vendor_key else None)
@@ -1086,14 +1255,48 @@ def summary_rows(rows: Sequence[TallyRow], by: str, for_sheets: bool = False) ->
         if for_sheets:
             label = _sheet_text(label)
         head = [label] if by == "month" else [label, row.registration]
-        out.append(head + [str(row.count)] + [str(int(row.sums[k])) for k in SUM_KEYS] + [str(row.pending)])
+        out.append(head + [str(row.count)] + [str(int(row.sums[k])) for k in SUM_KEYS]
+                   + [str(row.held), str(int(row.held_total)), str(row.pending)])
     return header, out
 
 
 def write_csv(path: Union[str, Path], header: Sequence[str], rows: Sequence[Sequence[str]],
               bom: bool = True) -> None:
-    """CSV を書く。既定は Excel で文字化けしない UTF-8（BOM 付き）・改行 CRLF。"""
-    with open(path, "w", encoding="utf-8-sig" if bom else "utf-8", newline="") as f:
+    """CSV を書く。既定は Excel で文字化けしない UTF-8（BOM 付き）・改行 CRLF。
+
+    同じフォルダの一時ファイルに書き終えてから置き換えるので、途中で止まっても書きかけのファイルは残らない。
+    """
+    def write(f) -> None:
         writer = csv.writer(f, lineterminator="\r\n")
         writer.writerow(header)
         writer.writerows(rows)
+
+    write_atomic(path, write, encoding="utf-8-sig" if bom else "utf-8")
+
+
+def _current_umask() -> int:
+    """いまの umask を読む（読むには一度設定するしかないので、すぐ元に戻す）。"""
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+def write_atomic(path: Union[str, Path], write, encoding: Optional[str] = "utf-8") -> None:
+    """write(ファイル) で中身を書き、書き終えてから path に置き換える（encoding=None なら bytes で書く）。"""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        mode = "w" if encoding else "wb"
+        with os.fdopen(fd, mode, encoding=encoding, newline="" if encoding else None) as f:
+            write(f)
+            f.flush()
+            os.fsync(f.fileno())
+        # 一時ファイルは 0600 で作られるので、ふつうに作ったファイルと同じ権限（umask に従う）に戻す
+        os.chmod(tmp, 0o666 & ~_current_umask())
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

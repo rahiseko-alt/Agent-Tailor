@@ -474,5 +474,27 @@ class CliTest(unittest.TestCase):
         self.assertIn("知らない名前", proc.stderr.decode("utf-8"))
 
 
+    def test_size_limit(self):
+        # 外部レビュー6: 大きすぎる入力は、読む前に日本語の説明で止まる。--max-mb で上げられる
+        big = self.dir / "big.txt"
+        big.write_bytes(("山田: " + "あ" * 100 + "\n").encode("utf-8") * 4000)  # 約1.2MB
+        proc = run_cli(big, "--max-mb", "1")
+        self.assertEqual(proc.returncode, 1)
+        err = proc.stderr.decode("utf-8")
+        self.assertIn("大きすぎます", err)
+        self.assertIn("--max-mb", err)
+        proc = run_cli(big, "--max-mb", "2", "-o", self.dir / "ok.jsonl")
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8"))
+
+    def test_size_limit_stdin(self):
+        proc = run_cli("-", "--max-mb", "0.001", stdin=("山田: " + "あ" * 1000 + "\n").encode("utf-8"))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("大きすぎます", proc.stderr.decode("utf-8"))
+
+    def test_default_limit_is_20mb(self):
+        import _common
+        self.assertEqual(_common.DEFAULT_MAX_MB, 20)
+
+
 if __name__ == "__main__":
     unittest.main()

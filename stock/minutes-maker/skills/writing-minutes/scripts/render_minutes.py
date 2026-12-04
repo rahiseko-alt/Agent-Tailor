@@ -3,7 +3,7 @@
 
 JSON の形は references/minutes-json.md。分からない項目は【要確認】として書き出す。
 --transcript に読み取り結果（parse_transcript.py の JSON Lines）を渡すと、
-宿題の担当の名前が文字起こしに出てくるか、話者が参加者に入っているかも確かめる。
+宿題の担当の名前が文字起こしに出てくるか、宿題と決定事項の出典が文字起こしにあるか、話者が参加者に入っているかも確かめる。
 
 使い方:
   python3 render_minutes.py 議事録.json --out-dir 議事録 --transcript 読み取り.jsonl
@@ -25,7 +25,8 @@ from _common import (  # noqa: E402
 )
 from normalize_deadline import normalize  # noqa: E402
 from tasks_to_csv import (  # noqa: E402
-    bare_name, build_rows, check_owners, dates_from_minutes, extract_tasks, load_json, load_transcript, rows_to_csv, squash,
+    bare_name, build_rows, check_owners, check_sources, dates_from_minutes, extract_tasks, load_json, load_utterances,
+    names_from, rows_to_csv, source_problem, speakers_and_body, squash,
 )
 
 UNSURE = "【要確認】"
@@ -192,15 +193,34 @@ def render(data: dict, rows: list, base: Optional[dt.date], next_meeting_date: O
 _bare = bare_name  # 敬称と（所属）を除いた名前
 
 
-def check_against_transcript(data: dict, rows: list, path: str) -> list:
-    """宿題の担当が文字起こしに出てくるか、話者が参加者にいるかを確かめる（空白の有無は区別しない）。
+def all_decisions(data: dict) -> list:
+    """議題の中と外の決定事項を、すべて並べる。"""
+    found = []
+    for item in _list(get_field(data, "agenda")):
+        if isinstance(item, dict):
+            found += _list(get_field(item, "decisions"))
+    return found + _list(get_field(data, "decisions"))
 
-    担当が見当たらないときは、その宿題の確認すること（CSV の「要確認」の列）に足す。
-    戻り値は、宿題に入らない確認（参加者にいない話者）の一覧。
+
+def check_against_transcript(data: dict, rows: list, path: str) -> list:
+    """文字起こしと突き合わせる（空白の有無は区別しない）。
+
+    - 宿題の担当が話者・参加者・本文の人と同じか（姓だけ同じ別の人は認めない）
+    - 宿題と決定事項の出典（時刻と話者）が文字起こしにあるか
+    - 話者が参加者にいるか
+    宿題の問題は、その宿題の確認すること（CSV の「要確認」の列）に足す。
+    戻り値は、宿題に入らない確認（決定事項の出典・参加者にいない話者）の一覧。
     """
-    speakers, body = load_transcript(path)
-    check_owners(rows, speakers, body)
+    utterances = load_utterances(path)
+    speakers, body = speakers_and_body(utterances)
+    check_owners(rows, speakers, body, names_from(get_field(data, "participants")))
+    check_sources(rows, utterances)
     findings = []
+    for item in all_decisions(data):
+        text = _text(get_field(item, "text")) if isinstance(item, dict) else _text(item)
+        problem = source_problem(_text(get_field(item, "source")) if isinstance(item, dict) else "", utterances)
+        if problem:
+            findings.append(f"決定事項「{text}」: {problem}")
     participants = squash(_text(get_field(data, "participants")))
     for speaker in sorted(speakers):
         name = bare_name(speaker)

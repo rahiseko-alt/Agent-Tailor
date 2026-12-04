@@ -1,0 +1,166 @@
+{
+ "actions": [],
+ "autoname": "SDN-.YYYY.-.#####",
+ "creation": "2026-12-04 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "subject",
+  "contact_date",
+  "cb1",
+  "method",
+  "counterpart",
+  "employee",
+  "sb_body",
+  "details",
+  "sb_next",
+  "next_action",
+  "next_action_date",
+  "cb2",
+  "assigned_to",
+  "done"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "顧問先",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "subject",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "件名",
+   "reqd": 1
+  },
+  {
+   "default": "Now",
+   "fieldname": "contact_date",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "日時",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "電話",
+   "fieldname": "method",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "方法",
+   "options": "電話\nメール\n訪問\nオンライン会議\nチャット\nその他"
+  },
+  {
+   "fieldname": "counterpart",
+   "fieldtype": "Data",
+   "label": "先方の担当者"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "関わる社員",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "sb_body",
+   "fieldtype": "Section Break",
+   "label": "内容"
+  },
+  {
+   "fieldname": "details",
+   "fieldtype": "Text Editor",
+   "label": "内容"
+  },
+  {
+   "fieldname": "sb_next",
+   "fieldtype": "Section Break",
+   "label": "次の対応"
+  },
+  {
+   "fieldname": "next_action",
+   "fieldtype": "Data",
+   "label": "次の対応"
+  },
+  {
+   "fieldname": "next_action_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "次の対応の期日"
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assigned_to",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "担当",
+   "options": "User"
+  },
+  {
+   "fieldname": "done",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "次の対応は済んだ"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-04 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Roumu JP",
+ "name": "Roumu Contact Log",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR User",
+   "write": 1
+  }
+ ],
+ "search_fields": "company,subject",
+ "sort_field": "contact_date",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "subject",
+ "track_changes": 1
+}

@@ -1,0 +1,201 @@
+{
+ "actions": [],
+ "autoname": "TTZ-.YYYY.-.#####",
+ "creation": "2026-12-04 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "employee",
+  "employee_name",
+  "kind",
+  "deadline_rule",
+  "cb1",
+  "status",
+  "assigned_to",
+  "days_left",
+  "sb_dates",
+  "event_date",
+  "event_hint",
+  "cb2",
+  "manual_due",
+  "due_date",
+  "submitted_on",
+  "submit_to",
+  "sb_notes",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "顧問先",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "社員",
+   "options": "Employee"
+  },
+  {
+   "fetch_from": "employee.employee_name",
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "社員の名前",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "手続きの種類",
+   "options": "雇用保険 資格取得届\n雇用保険 資格喪失届\n雇用保険 離職証明書\n健康保険・厚生年金 資格取得届\n健康保険・厚生年金 資格喪失届\n健康保険・厚生年金 賞与支払届\n健康保険・厚生年金 算定基礎届\n健康保険・厚生年金 月額変更届\n労働保険 年度更新\n36協定届\nその他",
+   "reqd": 1
+  },
+  {
+   "fieldname": "deadline_rule",
+   "fieldtype": "Data",
+   "label": "期限の決まり",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "未着手",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "状態",
+   "options": "未着手\n作業中\n提出済み\n完了\n取り下げ",
+   "reqd": 1
+  },
+  {
+   "fieldname": "assigned_to",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "担当",
+   "options": "User"
+  },
+  {
+   "fieldname": "days_left",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "期限まで",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_dates",
+   "fieldtype": "Section Break",
+   "label": "日付"
+  },
+  {
+   "description": "手続きの種類ごとに、何の日を入れるかが下に出ます",
+   "fieldname": "event_date",
+   "fieldtype": "Date",
+   "label": "発生日"
+  },
+  {
+   "fieldname": "event_hint",
+   "fieldtype": "Data",
+   "label": "発生日に入れる日",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "manual_due",
+   "fieldtype": "Check",
+   "label": "期限を手で決める"
+  },
+  {
+   "fieldname": "due_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "提出期限",
+   "read_only_depends_on": "eval:!doc.manual_due"
+  },
+  {
+   "fieldname": "submitted_on",
+   "fieldtype": "Date",
+   "label": "提出した日"
+  },
+  {
+   "description": "例: ハローワーク○○、年金事務所、電子申請（e-Gov）",
+   "fieldname": "submit_to",
+   "fieldtype": "Data",
+   "label": "提出先"
+  },
+  {
+   "fieldname": "sb_notes",
+   "fieldtype": "Section Break",
+   "label": "メモ"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "メモ"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-04 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Roumu JP",
+ "name": "Roumu Procedure",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR User",
+   "write": 1
+  }
+ ],
+ "search_fields": "company,employee_name,kind",
+ "sort_field": "due_date",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "kind",
+ "track_changes": 1
+}

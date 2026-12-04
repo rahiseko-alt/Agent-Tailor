@@ -1,0 +1,29 @@
+app_name = "roumu_jp"
+app_title = "労務管理CRM"
+app_publisher = "rahiseko-alt"
+app_description = "社労士が顧問先の会社・社員・手続き・相談をまとめて管理する（日本向け）"
+app_email = "rahiseko-alt@users.noreply.github.com"
+app_license = "gpl-3.0"
+required_apps = ["frappe/erpnext", "frappe/hrms"]
+
+add_to_apps_screen = [
+	{
+		"name": "roumu_jp",
+		"logo": "/assets/roumu_jp/icon.svg",
+		"title": "労務管理",
+		"route": "/desk/roumu",
+	}
+]
+
+after_install = "roumu_jp.setup.after_install"
+after_migrate = "roumu_jp.setup.after_migrate"
+
+doctype_list_js = {"Roumu Procedure": "public/js/roumu_procedure_list.js"}
+
+scheduler_events = {
+	"daily": ["roumu_jp.tasks.daily_reminders"],
+}
+
+doc_events = {
+	"Company": {"validate": "roumu_jp.site_setup.company_defaults"},
+}

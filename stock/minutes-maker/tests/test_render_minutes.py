@@ -208,6 +208,34 @@ class UnknownsTest(unittest.TestCase):
         self.assertIn("{...} の形", proc.stderr.decode("utf-8"))
 
 
+    def test_sources_checked_against_transcript(self):
+        # 外部レビュー3: 決定事項・宿題の出典（時刻と話者）が文字起こしにあるかを確かめる
+        transcript = self.dir / "t.jsonl"
+        transcript.write_text(json.dumps({"time": "00:00:10", "end": "00:00:20", "speaker": "山田 太郎", "text": "3,980円で決定"},
+                                         ensure_ascii=False) + "\n", encoding="utf-8")
+        _, md = self.render({"title": "定例", "date": "2026-12-03", "participants": ["山田 太郎"],
+                             "decisions": [{"text": "価格は3,980円", "source": "00:00:15 山田 太郎"},
+                                           {"text": "発売は1月", "source": "00:09:00 山田 太郎"},
+                                           "広告は出さない"],
+                             "tasks": [{"task": "見積書", "owner": "山田 太郎", "due": "12/5", "source": "00:00:10 山田 太郎"}]},
+                            "--transcript", transcript)
+        self.assertNotIn("決定事項「価格は3,980円」", md)
+        self.assertIn("決定事項「発売は1月」: 出典「00:09:00 山田 太郎」が文字起こしに見当たりません", md)
+        self.assertIn("決定事項「広告は出さない」: 出典がありません", md)
+        self.assertIn("| 1 | 見積書 | 山田 太郎 |", md)
+
+    def test_owner_same_surname_other_person_flagged(self):
+        # 外部レビュー1: 話者「田中 太郎」と担当「田中 花子」は別の人
+        transcript = self.dir / "t.jsonl"
+        transcript.write_text(json.dumps({"time": "00:00:01", "speaker": "田中 太郎", "text": "やります"}, ensure_ascii=False) + "\n",
+                              encoding="utf-8")
+        _, md = self.render({"title": "定例", "date": "2026-12-03", "participants": ["田中 太郎"],
+                             "tasks": [{"task": "チラシ", "owner": "田中 花子", "due": "12/5", "source": "00:00:01 田中 太郎"}]},
+                            "--transcript", transcript)
+        self.assertIn("| 1 | チラシ | 【要確認】田中 花子 |", md)
+        self.assertIn("名が違います", md)
+
+
 class HelpersTest(unittest.TestCase):
     def test_safe_filename(self):
         self.assertEqual(rm.safe_filename('a<b>c:"d"/e\\f|g?h*'), "abcdefgh")

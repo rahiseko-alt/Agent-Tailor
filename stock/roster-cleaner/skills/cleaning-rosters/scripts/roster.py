@@ -13,6 +13,7 @@
 """
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -22,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from roster_core import RosterError  # noqa: E402
 from roster_core.clean import CHANGE_HEADER, ISSUE_HEADER, clean_table, describe_types, drop_rows, parse_rows  # noqa: E402
-from roster_core.csvio import cell, is_blank, output_path, read_table, write_csv  # noqa: E402
+from roster_core.csvio import MAX_MB, MAX_ROWS, cell, is_blank, output_path, read_table, write_csv  # noqa: E402
 from roster_core.dupes import default_rules, duplicate_rows, find_duplicates, parse_rule  # noqa: E402
 from roster_core.normalize import TYPE_LABELS, Options, guess_type, resolve_type  # noqa: E402
 from roster_core.reconcile import DEFAULT_HINT, reconcile  # noqa: E402
@@ -41,6 +42,7 @@ _TRANSLATE = [
     (r"argument (.+?): invalid (\w+) value: (.*)", r"\1 の値 \3 が読めません"),
     (r"argument (.+?): not allowed with argument (.*)", r"\1 と \2 は一緒に使えません"),
     (r"ambiguous option: (.*?) could match (.*)", r"\1 がどの指定か決まりません（候補: \2）"),
+    (r"argument (.+?): (.*)", r"\1: \2"),
 ]
 
 
@@ -72,11 +74,29 @@ ADDRESS_CHOICES = {"そのまま": "keep", "ハイフン": "hyphen"}
 TYPE_HELP = "・".join(dict.fromkeys(TYPE_LABELS.values()))
 
 
+def _not_negative(convert, unit):
+    def check(text):
+        try:
+            v = convert(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError("値 %s が読めません（0 以上の%sで書いてください）" % (text, unit))
+        if not math.isfinite(v):
+            raise argparse.ArgumentTypeError("値 %s は使えません。0 以上のふつうの%sで書いてください（0 は上限なし）" % (text, unit))
+        if v < 0:
+            raise argparse.ArgumentTypeError("値 %s は使えません。0 以上の%sで書いてください（0 は上限なし）" % (text, unit))
+        return v
+    return check
+
+
 def _common(p, out=True):
     p.add_argument("--header-row", type=int, default=1, metavar="行",
                    help="見出しがある行の番号（ふつうは 1。上に表題の行があるときに使う）")
     p.add_argument("--in-encoding", metavar="文字コード",
                    help="読み込む文字コード（ふつうは自動で見分けるので不要。utf-8・cp932・utf-16・euc-jp）")
+    p.add_argument("--max-rows", type=_not_negative(int, "整数"), default=MAX_ROWS, metavar="行数",
+                   help="読み込むデータの行数の上限（ふつうは %d。0 で上限なし）" % MAX_ROWS)
+    p.add_argument("--max-mb", type=_not_negative(float, "数"), default=MAX_MB, metavar="MB",
+                   help="読み込むファイルの大きさの上限（ふつうは %d MB。0 で上限なし）" % MAX_MB)
     if out:
         p.add_argument("--out-dir", metavar="フォルダ", help="書き出す先（ふつうは元のファイルと同じフォルダ）")
         p.add_argument("--out-encoding", choices=["utf-8", "cp932"], default="utf-8",
@@ -197,6 +217,11 @@ def parse_types(table, specs, say=print):
     return types
 
 
+def load(args, path, header_row=None):
+    return read_table(path, header_row or args.header_row, args.in_encoding,
+                      max_rows=args.max_rows, max_bytes=int(args.max_mb * 1024 * 1024))
+
+
 def out_dir(args, path):
     return args.out_dir or os.path.dirname(os.path.abspath(path))
 
@@ -208,7 +233,7 @@ def say_table(t):
 # ---- すること ---------------------------------------------------------------
 
 def cmd_inspect(args):
-    t = read_table(args.file, args.header_row, args.in_encoding)
+    t = load(args, args.file)
     cols = []
     for i, name in enumerate(t.names):
         vals = [cell(r, i) for _, r in t.data() if not is_blank(r)]
@@ -236,7 +261,7 @@ def cmd_inspect(args):
 
 
 def cmd_clean(args):
-    t = read_table(args.file, args.header_row, args.in_encoding)
+    t = load(args, args.file)
     say_table(t)
     types = parse_types(t, args.col)
     if not types:
@@ -258,7 +283,7 @@ def cmd_clean(args):
 
 
 def cmd_dupes(args):
-    t = read_table(args.file, args.header_row, args.in_encoding)
+    t = load(args, args.file)
     say_table(t)
     types = parse_types(t, args.col)
     rules = [parse_rule(k) for k in args.key] + [parse_rule(f, fuzzy=True) for f in args.fuzzy]
@@ -287,8 +312,8 @@ def cmd_dupes(args):
 
 
 def cmd_match(args):
-    ta = read_table(args.file_a, args.header_row, args.in_encoding)
-    tb = read_table(args.file_b, args.header_row_b or args.header_row, args.in_encoding)
+    ta = load(args, args.file_a)
+    tb = load(args, args.file_b, args.header_row_b)
     print("A = %s（%s、データ %d 行）" % (ta.path, ta.encoding, ta.data_count()))
     print("B = %s（%s、データ %d 行）" % (tb.path, tb.encoding, tb.data_count()))
     types_idx = parse_types(ta, args.col)
@@ -319,7 +344,7 @@ def cmd_match(args):
 
 
 def cmd_drop_rows(args):
-    t = read_table(args.file, args.header_row, args.in_encoding)
+    t = load(args, args.file)
     say_table(t)
     picked = parse_rows(args.rows, t)
     kept, removed = drop_rows(t, picked)

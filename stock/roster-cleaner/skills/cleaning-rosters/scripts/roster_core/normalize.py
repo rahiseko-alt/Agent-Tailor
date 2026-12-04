@@ -449,7 +449,9 @@ def norm_id(s, opt):
     st = _Steps(s).apply(width, L_WIDTH)
     st.apply(lambda v: re.sub(r"(?<=[0-9A-Za-z])%s(?=[0-9A-Za-z])" % _DASH_CLASS, "-", v), L_DASH)
     st.apply(lambda v: tidy_spaces(v, "half"), L_SPACE)
-    return Result(st.value, nows(st.value).casefold(), st.changes)
+    # 番号は ABC123 と abc123 を別のものとして比べる（幅と空白の違いだけを無視する）。
+    # 大文字小文字だけが違う組は、重複探し・突き合わせで「要確認」として知らせる（id_case_hint）
+    return Result(st.value, nows(st.value), st.changes)
 
 
 def norm_text(s, opt):
@@ -459,6 +461,14 @@ def norm_text(s, opt):
 
 def norm_keep(s, opt):
     return Result(s, loose_key(s))
+
+
+ID_CASE_NOTE = "大文字小文字だけが違う（同じ番号か別の番号か、要確認）"
+
+
+def default_kind(header):
+    """種類が指定されていない列の比べ方。見出しが番号らしければ番号として（大文字小文字を区別して）比べる。"""
+    return "id" if guess_type(header or "") == "id" else "text"
 
 
 _FUNCS = {
@@ -483,10 +493,13 @@ _GUESS = [
     ("email", ("メール", "mail")),
     ("phone", ("電話", "tel", "携帯", "fax", "ファックス", "ファクス", "phone", "mobile")),
     ("address", ("住所", "所在地", "address", "番地")),
+    ("id", ("番号", "コード", "品番")),
     ("company", ("会社", "社名", "法人", "企業", "団体", "取引先", "屋号", "勤務先", "company")),
     ("name", ("氏名", "名前", "担当者", "代表者", "name")),
-    ("id", ("番号", "コード")),
 ]
+# 英字の id・cd・code が、前後を英字以外で区切られて出てくる見出し（会員ID・商品CD・customer_id・Item Code）。
+# valid・paid・barcode のように英単語の一部なら番号としない。
+_ID_TOKEN = re.compile(r"(?<![a-z])(id|cd|code)(?![a-z])")
 _ID_EXACT = ("id", "no", "no.", "コード", "番号")
 _NOT_PERSON = ("部署", "商品", "品名", "店名", "支店", "役職", "件名", "地名")
 
@@ -496,6 +509,8 @@ def guess_type(header, samples=()):
     if h in ("姓", "名", "せい", "めい"):
         return "name"
     for kind, words in _GUESS:
+        if kind == "id" and _ID_TOKEN.search(h):
+            return "id"
         if any(w.lower() in h for w in words):
             return kind
     if h in _ID_EXACT or h.endswith((" id", "_id")):

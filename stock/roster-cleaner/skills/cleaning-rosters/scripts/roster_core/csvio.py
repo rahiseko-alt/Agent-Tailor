@@ -116,15 +116,21 @@ class Table:
         self.header = rows[self.header_index]
         if not any(c.strip() for c in self.header):
             raise RosterError("%d行目（見出しの行）が空です。見出しが何行目にあるかを --header-row で指定してください。" % header_row)
+        # 同じ見出しには (2)・(3)… を付ける。付けた名前が、もとからある見出し（例: 氏名(2)）とぶつからないようにする
+        base = [raw.strip() or "列%d" % (i + 1) for i, raw in enumerate(self.header)]
+        taken = set()
+        firsts = {}
+        for i, name in enumerate(base):
+            firsts.setdefault(name, i)
+        taken.update(firsts)
         self.names = []
-        seen = {}
-        for i, raw in enumerate(self.header):
-            name = raw.strip() or "列%d" % (i + 1)
-            if name in seen:
-                seen[name] += 1
-                name = "%s(%d)" % (name, seen[name])
-            else:
-                seen[name] = 1
+        for i, name in enumerate(base):
+            if firsts[name] != i:
+                n = 2
+                while "%s(%d)" % (name, n) in taken:
+                    n += 1
+                name = "%s(%d)" % (name, n)
+                taken.add(name)
             self.names.append(name)
 
     @property
@@ -164,7 +170,13 @@ def is_blank(row):
     return not any(c.strip() for c in row)
 
 
-def read_table(path, header_row=1, encoding=None):
+# 読み込む大きさの上限（重複探しは行数の2乗に近い時間がかかり、大きすぎると止まったように見えるため）
+MAX_ROWS = 100000
+MAX_MB = 50
+
+
+def read_table(path, header_row=1, encoding=None, max_rows=MAX_ROWS, max_bytes=MAX_MB * 1024 * 1024):
+    """CSV を読む。max_rows・max_bytes を超えたら止める（0 か None なら上限なし）。"""
     if not os.path.exists(path):
         raise RosterError("ファイルが見つかりません: %s" % path)
     if os.path.isdir(path):
@@ -172,6 +184,10 @@ def read_table(path, header_row=1, encoding=None):
     lower = path.lower()
     if lower.endswith((".xlsx", ".xlsm", ".xls", ".ods", ".numbers")):
         raise RosterError("Excel などの表のファイルはそのまま読めません。先に CSV に書き出してください: %s" % path)
+    if max_bytes and os.path.getsize(path) > max_bytes:
+        raise RosterError("ファイルが大きすぎます（%.1f MB。上限は %.1f MB）: %s。"
+                          "行を分けたファイルにするか、上限を上げるときは --max-mb 100 のように指定してください。"
+                          % (os.path.getsize(path) / 1048576.0, max_bytes / 1048576.0, path))
     try:
         with open(path, "rb") as f:
             data = f.read()
@@ -187,6 +203,10 @@ def read_table(path, header_row=1, encoding=None):
         rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
     except csv.Error as e:
         raise RosterError("CSV として読めませんでした: %s（%s）" % (path, e))
+    if max_rows and len(rows) - header_row > max_rows:
+        raise RosterError("行が多すぎます（データ %d 行。上限は %d 行）: %s。"
+                          "ファイルを分けるか、上限を上げるときは --max-rows 200000 のように指定してください"
+                          "（重複探しに時間がかかります）。" % (len(rows) - header_row, max_rows, path))
     return Table(path, rows, label, delimiter, header_row)
 
 

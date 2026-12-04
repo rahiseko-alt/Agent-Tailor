@@ -52,6 +52,7 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 | `stock/minutes-maker/` | 会議の文字起こしやメモから、決定事項と宿題（担当・期限）つきの議事録を作る |
 | `stock/invoice-tally/` | 請求書・領収書を読み取り、登録番号と税額を確かめて、月別・取引先別に集計する |
 | `stock/roster-cleaner/` | 名簿や一覧表の表記ゆれを整え、重複を見つけ、2つの表を突き合わせる |
+| `stock/roumu-crm/` | 社労士が顧問先の会社・社員・手続きの期限・相談・勤怠の集計・36協定・有給をまとめて管理する（Frappe HR の上に作った画面つきの仕組み。`sh setup.sh` で起動） |
 
 入れ方の例: `/plugin marketplace add rahiseko-alt/Agent-Tailor` のあと `/plugin install minutes-maker@rahiseko-tailor`
 

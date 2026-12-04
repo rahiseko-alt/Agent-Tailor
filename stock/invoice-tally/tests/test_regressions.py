@@ -257,7 +257,8 @@ class TallyColumn(CommandTestBase):
         code, stdout, _ = run("run", FIXTURES / "sample", "-o", out, "--today", "2026-12-03",
                               "--exclude", "2026-10/サンプル文具_請求書_再送.pdf")
         self.assertEqual(code, 1)
-        self.assertIn("【誤り】があるまま合計に入れた書類（2件）", stdout)
+        # 【誤り】のある2件は、確認済みの合計に入れず保留にする（3回目のレビューの指摘1）
+        self.assertIn("保留にした書類（2件）", stdout)
         with open(out / "請求書一覧.csv", encoding="utf-8-sig", newline="") as f:
             rows = {row[0]: row for row in csv.reader(f)}
         column = core.CSV_COLUMNS.index("集計に入れたか")

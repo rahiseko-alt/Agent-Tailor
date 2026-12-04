@@ -1,0 +1,140 @@
+{
+ "actions": [],
+ "creation": "2026-12-04 18:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "person",
+  "employee",
+  "period_start",
+  "period_end",
+  "days",
+  "worked",
+  "inside",
+  "overtime",
+  "over60",
+  "holiday",
+  "night",
+  "night_ot",
+  "night_holiday",
+  "notes",
+  "ot_minutes",
+  "holiday_minutes"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "person",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "社員（勤怠の名前・番号）"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "社員",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "period_start",
+   "fieldtype": "Date",
+   "label": "期間の始まり"
+  },
+  {
+   "columns": 1,
+   "fieldname": "period_end",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "期間の終わり"
+  },
+  {
+   "columns": 1,
+   "fieldname": "days",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "出勤日数"
+  },
+  {
+   "columns": 1,
+   "fieldname": "worked",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "実労働"
+  },
+  {
+   "fieldname": "inside",
+   "fieldtype": "Data",
+   "label": "法定内残業"
+  },
+  {
+   "columns": 1,
+   "fieldname": "overtime",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "法定時間外"
+  },
+  {
+   "columns": 1,
+   "fieldname": "over60",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "うち月60時間超"
+  },
+  {
+   "columns": 1,
+   "fieldname": "holiday",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "法定休日労働"
+  },
+  {
+   "columns": 1,
+   "fieldname": "night",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "深夜"
+  },
+  {
+   "fieldname": "night_ot",
+   "fieldtype": "Data",
+   "label": "時間外かつ深夜"
+  },
+  {
+   "fieldname": "night_holiday",
+   "fieldtype": "Data",
+   "label": "休日かつ深夜"
+  },
+  {
+   "columns": 1,
+   "fieldname": "notes",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "要確認の数"
+  },
+  {
+   "fieldname": "ot_minutes",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "法定時間外（分）"
+  },
+  {
+   "fieldname": "holiday_minutes",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "法定休日労働（分）"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-04 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Roumu JP",
+ "name": "Roumu Kintai Monthly",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

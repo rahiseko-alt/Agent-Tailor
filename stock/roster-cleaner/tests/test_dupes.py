@@ -43,7 +43,7 @@ class DupesTest(unittest.TestCase):
         g = gs[[g["rows"] for g in gs].index([2, 3])]
         self.assertEqual(g["strength"], "高")
         self.assertIn("3行目と電話が同じ", g["reasons"][2])
-        self.assertIn("3行目とメールが同じ", g["reasons"][2])
+        self.assertIn("3行目とメールが同じ（メールの大文字小文字だけが違う）", g["reasons"][2])
         self.assertEqual(gs[rows.index([4, 5])]["strength"], "中")
 
     def test_blank_keys_never_match(self):

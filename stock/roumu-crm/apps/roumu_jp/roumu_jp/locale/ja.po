@@ -1,0 +1,415 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja\n"
+
+msgid "Roumu Procedure"
+msgstr "手続き"
+
+msgid "Roumu Contact Log"
+msgstr "相談記録"
+
+msgid "Roumu Kintai Import"
+msgstr "勤怠の取り込み"
+
+msgid "Roumu Kintai Monthly"
+msgstr "勤怠の月別集計"
+
+msgid "Roumu Kintai Finding"
+msgstr "勤怠の要確認"
+
+msgid "Saburoku Check"
+msgstr "36協定チェック"
+
+msgid "Yukyu Check"
+msgstr "有給5日チェック"
+
+msgid "Roumu"
+msgstr "労務管理"
+
+msgid "Roumu JP"
+msgstr "労務管理"
+
+msgid "Company"
+msgstr "顧問先"
+
+msgid "Employee"
+msgstr "社員"
+
+msgid "Employees"
+msgstr "社員"
+
+msgid "Leave Application"
+msgstr "休暇の申請"
+
+msgid "Leave Allocation"
+msgstr "休暇の割り当て"
+
+msgid "Leave Type"
+msgstr "休暇の種類"
+
+msgid "Holiday List"
+msgstr "休日の一覧"
+
+msgid "Attendance"
+msgstr "出勤"
+
+msgid "Employee Checkin"
+msgstr "打刻"
+
+msgid "Department"
+msgstr "部署"
+
+msgid "Designation"
+msgstr "役職"
+
+msgid "Branch"
+msgstr "事業所"
+
+msgid "Employment Type"
+msgstr "雇用形態"
+
+msgid "First Name"
+msgstr "姓"
+
+msgid "Last Name"
+msgstr "名"
+
+msgid "Middle Name"
+msgstr "ミドルネーム"
+
+msgid "Full Name"
+msgstr "氏名"
+
+msgid "Gender"
+msgstr "性別"
+
+msgid "Male"
+msgstr "男性"
+
+msgid "Female"
+msgstr "女性"
+
+msgid "Date of Birth"
+msgstr "生年月日"
+
+msgid "Date of Joining"
+msgstr "入社日"
+
+msgid "Relieving Date"
+msgstr "退職日"
+
+msgid "Status"
+msgstr "状態"
+
+msgid "Active"
+msgstr "在籍"
+
+msgid "Inactive"
+msgstr "休職"
+
+msgid "Suspended"
+msgstr "停止"
+
+msgid "Left"
+msgstr "退職"
+
+msgid "Company Name"
+msgstr "会社名"
+
+msgid "Abbr"
+msgstr "略称"
+
+msgid "Default Currency"
+msgstr "通貨"
+
+msgid "Country"
+msgstr "国"
+
+msgid "Address"
+msgstr "住所"
+
+msgid "Phone No"
+msgstr "電話番号"
+
+msgid "Email"
+msgstr "メール"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Saved"
+msgstr "保存しました"
+
+msgid "New"
+msgstr "新規"
+
+msgid "Edit"
+msgstr "編集"
+
+msgid "Delete"
+msgstr "削除"
+
+msgid "Cancel"
+msgstr "取り消し"
+
+msgid "Submit"
+msgstr "確定"
+
+msgid "Submitted"
+msgstr "確定済み"
+
+msgid "Draft"
+msgstr "下書き"
+
+msgid "Cancelled"
+msgstr "取り消し済み"
+
+msgid "Search"
+msgstr "検索"
+
+msgid "Filter"
+msgstr "絞り込み"
+
+msgid "Filters"
+msgstr "絞り込み"
+
+msgid "Sort"
+msgstr "並べ替え"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Home"
+msgstr "ホーム"
+
+msgid "Reports"
+msgstr "レポート"
+
+msgid "Report"
+msgstr "レポート"
+
+msgid "List"
+msgstr "一覧"
+
+msgid "Refresh"
+msgstr "更新"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Menu"
+msgstr "メニュー"
+
+msgid "Print"
+msgstr "印刷"
+
+msgid "Export"
+msgstr "書き出し"
+
+msgid "Import"
+msgstr "取り込み"
+
+msgid "Assigned To"
+msgstr "担当"
+
+msgid "Assign To"
+msgstr "担当を決める"
+
+msgid "Add a comment"
+msgstr "コメントを書く"
+
+msgid "Comments"
+msgstr "コメント"
+
+msgid "Comment"
+msgstr "コメント"
+
+msgid "Activity"
+msgstr "履歴"
+
+msgid "Attachments"
+msgstr "添付"
+
+msgid "Attach"
+msgstr "添付"
+
+msgid "Upload"
+msgstr "アップロード"
+
+msgid "Created By"
+msgstr "作成者"
+
+msgid "Last Updated On"
+msgstr "最終更新"
+
+msgid "Created On"
+msgstr "作成日"
+
+msgid "Yes"
+msgstr "はい"
+
+msgid "No"
+msgstr "いいえ"
+
+msgid "Close"
+msgstr "閉じる"
+
+msgid "Open"
+msgstr "開く"
+
+msgid "Today"
+msgstr "今日"
+
+msgid "Yesterday"
+msgstr "昨日"
+
+msgid "Tomorrow"
+msgstr "明日"
+
+msgid "Not Saved"
+msgstr "未保存"
+
+msgid "Add Row"
+msgstr "行を足す"
+
+msgid "Notifications"
+msgstr "お知らせ"
+
+msgid "Logout"
+msgstr "ログアウト"
+
+msgid "My Settings"
+msgstr "自分の設定"
+
+msgid "Apps"
+msgstr "アプリ"
+
+msgid "Login"
+msgstr "ログイン"
+
+msgid "Password"
+msgstr "パスワード"
+
+msgid "Forgot Password?"
+msgstr "パスワードを忘れたとき"
+
+msgid "To Do"
+msgstr "やること"
+
+msgid "ToDo"
+msgstr "やること"
+
+msgid "Description"
+msgstr "内容"
+
+msgid "Date"
+msgstr "日付"
+
+msgid "From Date"
+msgstr "開始日"
+
+msgid "To Date"
+msgstr "終了日"
+
+msgid "Half Day"
+msgstr "半日"
+
+msgid "Total Leave Days"
+msgstr "休暇の日数"
+
+msgid "Leave Approver"
+msgstr "休暇の承認者"
+
+msgid "Approved"
+msgstr "承認"
+
+msgid "Rejected"
+msgstr "却下"
+
+msgid "Reason"
+msgstr "理由"
+
+msgid "New Leaves Allocated"
+msgstr "付与日数"
+
+msgid "Add Employee"
+msgstr "社員を足す"
+
+msgid "Add Company"
+msgstr "顧問先を足す"
+
+msgid "Show"
+msgstr "表示"
+
+msgid "Hide"
+msgstr "隠す"
+
+msgid "Name"
+msgstr "名前"
+
+msgid "Next"
+msgstr "次へ"
+
+msgid "Previous"
+msgstr "前へ"
+
+msgid "Select"
+msgstr "選ぶ"
+
+msgid "Clear"
+msgstr "消す"
+
+msgid "Apply"
+msgstr "当てはめる"
+
+msgid "Download"
+msgstr "ダウンロード"
+
+msgid "View"
+msgstr "表示"
+
+msgid "Help"
+msgstr "ヘルプ"
+
+msgid "Duplicate"
+msgstr "複製"
+
+msgid "Rename"
+msgstr "名前を変える"
+
+msgid "Copy"
+msgstr "コピー"
+
+msgid "Links"
+msgstr "つながり"
+
+msgid "Connections"
+msgstr "つながり"
+
+msgid "Details"
+msgstr "詳細"
+
+msgid "More"
+msgstr "もっと"
+
+msgid "Personal"
+msgstr "個人"
+
+msgid "Overview"
+msgstr "概要"
+
+msgid "Joining"
+msgstr "入社"
+
+msgid "Exit"
+msgstr "退職"
+
+msgid "Salary"
+msgstr "給与"
+
+msgid "Address & Contacts"
+msgstr "住所・連絡先"
+
+msgid "Attendance & Leaves"
+msgstr "出勤・休暇"
