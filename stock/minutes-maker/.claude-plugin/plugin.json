@@ -1,7 +1,7 @@
 {
   "name": "minutes-maker",
   "displayName": "議事録メーカー",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "会議の文字起こし（テキスト・VTT・SRT・Word、Teams・Zoom・Google Meet の書き出し）や走り書きのメモから、会議名・日時・参加者・議題ごとの要点・決定事項・宿題（担当・期限）・保留事項・次回予定をそろえた日本語の議事録と、Excel でそのまま開ける宿題一覧（CSV）を作る。「来週金曜」などの期限は会議の日から日付に直し、元の言い方も残す。指定した Google Drive のフォルダにも保存できる。",
   "author": {
     "name": "rahiseko-alt",

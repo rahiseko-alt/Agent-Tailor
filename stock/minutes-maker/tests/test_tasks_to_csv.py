@@ -83,6 +83,18 @@ class OwnerMatchTest(unittest.TestCase):
         # 「田中さん」「田中部長さん」は別の人として数えない
         self.assertIsNone(tc.owner_problem("田中", people, tc._body_text(["田中さんと田中部長さん"])))
 
+    def test_titles_and_honorifics_are_not_given_names(self):
+        # 「田中先輩さん」「田中代理さん」などの肩書き・呼び方を、別の人の名として数えない
+        people = tc.known_people({"田中 太郎", "山田 花子"})
+        for title in ["先輩", "後輩", "代理", "補佐", "取締役", "殿", "社長", "会長", "専務", "常務",
+                      "主任", "係長", "室長", "所長", "店長", "先生", "君"]:
+            with self.subTest(title=title):
+                self.assertIsNone(tc.owner_problem("田中", people, tc._body_text([f"田中{title}さんにお願いします"])))
+        self.assertIsNone(tc.owner_problem("田中", people, tc._body_text(["田中部長代理さんと田中課長代理さん"])))
+        # 本物の別の名は、これまでどおり数える
+        self.assertIn("同じ姓の人が複数います",
+                      tc.owner_problem("田中", people, tc._body_text(["田中先輩さんと田中花子さん"])))
+
 
 class SafeCellTest(unittest.TestCase):
     def test_full_width_and_leading_space_starters(self):
