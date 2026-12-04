@@ -43,6 +43,18 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 
 コマンドを覚える必要はありません。「〇〇を作りたい」と伝えるだけでも、実装前に自動で案内が入ります。
 
+## ストック製品（すぐ渡せる業務効率化の道具）
+
+`stock/` に、よくある業務効率化の道具を1つずつフォルダで持っています。どれも単独で入れられます。
+
+| フォルダ | できること |
+| --- | --- |
+| `stock/minutes-maker/` | 会議の文字起こしやメモから、決定事項と宿題（担当・期限）つきの議事録を作る |
+| `stock/invoice-tally/` | 請求書・領収書を読み取り、登録番号と税額を確かめて、月別・取引先別に集計する |
+| `stock/roster-cleaner/` | 名簿や一覧表の表記ゆれを整え、重複を見つけ、2つの表を突き合わせる |
+
+入れ方の例: `/plugin marketplace add rahiseko-alt/Agent-Tailor` のあと `/plugin install minutes-maker@rahiseko-tailor`
+
 ## 入っているもの
 
 - `.claude/skills/` に [mattpocock/skills](https://github.com/mattpocock/skills) を 12 個インストール
@@ -54,7 +66,8 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 - `.claude/router/`: 振り分け役（`route.sh`）と役割表（`roles.txt`）。モデルの乗り換えは役割表の書き換えだけで行う
 - `.claude/hooks/template-cleanup.sh`: 片づけ役。複製先の最初の会話で、ひな型の作業日誌を片づける
 - `.template/`: ひな型自身の記録（用語集・決めた理由など）。複製先では自動で消える
-- `tests/`: 振り分け役と片づけ役の検査。直したときに `sh tests/route.test.sh` と `sh tests/template-cleanup.test.sh` を流す
+- `tests/`: 振り分け役・片づけ役・ストック製品の検査。直したときに `sh tests/route.test.sh`・`sh tests/template-cleanup.test.sh`・`sh tests/stock.test.sh` を流す
+- `docs/plans/`: 計画書（作る前に必ず書く）
 - `docs/setup-windows.md`: Windows での初回準備の手引き
 - `.claude/rules/handover.md`: 引き継ぎメモの書き方（メモを触るときだけ読み込まれる）
 - `docs/agents/handover.md`: 会話をまたぐ引き継ぎメモ。区切りごとに自動で追記されます

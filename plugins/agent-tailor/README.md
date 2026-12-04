@@ -5,7 +5,8 @@ Agent Tailor builds Claude plugins (agents) that you can hand over to a customer
 ## Install
 
 ```
-/plugin install agent-tailor --marketplace rahiseko-alt/agent-type-a
+/plugin marketplace add rahiseko-alt/Agent-Tailor
+/plugin install agent-tailor@rahiseko-tailor
 ```
 
 Installing it also installs Anthropic's `plugin-dev` plugin from `claude-plugins-official`, which Agent Tailor reads while building.

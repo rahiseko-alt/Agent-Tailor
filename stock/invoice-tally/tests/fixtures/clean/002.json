@@ -1,0 +1,14 @@
+{
+  "source_file": "2026-10/青果店_レシート.jpg",
+  "doc_type": "レシート",
+  "vendor_name": "サンプル青果店",
+  "registration_number": "Ｔ５９００００００００２０２",
+  "issue_date": "令和8年10月20日",
+  "price_basis": "税込",
+  "rate10_amount": "￥550",
+  "rate10_tax": "50",
+  "rate8_amount": "１，０８０",
+  "rate8_tax": "80",
+  "total": "1,630円",
+  "notes": "※印は軽減税率対象"
+}

@@ -3,7 +3,7 @@
   "owner": {
     "name": "rahiseko-alt"
   },
-  "description": "Agent Tailor と、それで仕立てたエージェントの目録",
+  "description": "Agent Tailor と、ストック製品と、仕立てたエージェントの目録",
   "allowCrossMarketplaceDependenciesOn": [
     "claude-plugins-official"
   ],
@@ -18,6 +18,21 @@
           "marketplace": "claude-plugins-official"
         }
       ]
+    },
+    {
+      "name": "minutes-maker",
+      "source": "./stock/minutes-maker",
+      "description": "会議の文字起こしやメモから、決定事項と宿題（担当・期限）つきの議事録を作る"
+    },
+    {
+      "name": "invoice-tally",
+      "source": "./stock/invoice-tally",
+      "description": "請求書・領収書を読み取り、登録番号と税額を確かめて、月別・取引先別に集計する"
+    },
+    {
+      "name": "roster-cleaner",
+      "source": "./stock/roster-cleaner",
+      "description": "名簿や一覧表の表記ゆれを整え、重複を見つけ、2つの表を突き合わせる"
     },
     {
       "name": "kaiho-visit-followup",

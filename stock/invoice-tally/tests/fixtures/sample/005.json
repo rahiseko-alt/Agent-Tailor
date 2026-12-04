@@ -1,0 +1,12 @@
+{
+  "source_file": "2026-11/サンプル設計_領収書.pdf",
+  "doc_type": "領収書",
+  "vendor_name": "合同会社サンプル設計",
+  "registration_number": "T1900000000404",
+  "issue_date": "2026-11-10",
+  "invoice_number": "R-0042",
+  "price_basis": "税抜",
+  "rate10_amount": "33,333",
+  "rate10_tax": "3,335",
+  "total": "36,668"
+}

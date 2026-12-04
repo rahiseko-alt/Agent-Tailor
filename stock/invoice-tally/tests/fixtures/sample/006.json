@@ -1,0 +1,12 @@
+{
+  "source_file": "2026-11/食堂_レシート.jpg",
+  "doc_type": "レシート",
+  "vendor_name": "サンプル食堂",
+  "registration_number": null,
+  "issue_date": "2026-11-12",
+  "price_basis": "税込",
+  "rate10_amount": "2,200",
+  "rate10_tax": "200",
+  "total": "【要確認】",
+  "notes": "写真の下が切れていて合計が読めない"
+}

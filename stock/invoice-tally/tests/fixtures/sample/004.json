@@ -1,0 +1,13 @@
+{
+  "source_file": "2026-11/サンプル印刷_請求書.pdf",
+  "doc_type": "請求書",
+  "vendor_name": "サンプル印刷株式会社",
+  "registration_number": "T3900000000304",
+  "issue_date": "2026-11-05",
+  "invoice_number": "P-1105",
+  "due_date": "2026-12-31",
+  "price_basis": "税抜",
+  "rate10_amount": "120,000",
+  "rate10_tax": "12,000",
+  "total": "132,000"
+}
