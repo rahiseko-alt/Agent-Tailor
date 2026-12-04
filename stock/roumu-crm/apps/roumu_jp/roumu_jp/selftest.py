@@ -15,6 +15,8 @@ def run():
 
 	c = frappe.get_doc("Company", CLIENT)
 	check(c.default_holiday_list == "祝日と土日", "顧問先に休日の一覧が入る")
+	check(bool(frappe.db.exists("Holiday List Assignment", {"applicable_for": "Company", "assigned_to": CLIENT, "docstatus": 1})),
+		  "顧問先に休日の一覧が割り当てられる（休暇の日数を休日を除いて数えるため）")
 	check(frappe.get_meta("Company").has_field("roumu_legal_holiday"), "顧問先に労務の項目がある")
 	check(frappe.get_meta("Employee").get_field("roumu_nenkin_no").permlevel == 1, "年金の番号は責任者だけが見る")
 	check(frappe.db.get_single_value("System Settings", "language") == "ja", "画面の言葉が日本語")
