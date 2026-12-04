@@ -40,9 +40,11 @@ class CliTest(unittest.TestCase):
         self.assertEqual(cleaned[0], original[0])
         self.assertEqual(log[0], ["行番号", "列", "変更前", "変更後", "直した内容"])
         # 変更記録は、変わったマスすべてをちょうど1回ずつ持つ
-        changed = {(str(r), original[0][c]): (original[r - 1][c], cleaned[r - 1][c])
+        # 書き出したファイルは、式として動く値の頭に ' が付く（数式注入の対策）ので、元の値にも同じ処理をして比べる
+        from roster_core.csvio import safe_cell
+        changed = {(str(r), original[0][c]): (safe_cell(original[r - 1][c]), cleaned[r - 1][c])
                    for r in range(1, len(original) + 1) for c in range(len(original[r - 1]))
-                   if original[r - 1][c] != cleaned[r - 1][c]}
+                   if safe_cell(original[r - 1][c]) != cleaned[r - 1][c]}
         logged = {(row[0], row[1]): (row[2], row[3]) for row in log[1:]}
         self.assertEqual(len(logged), len(log) - 1)
         self.assertEqual(logged, changed)

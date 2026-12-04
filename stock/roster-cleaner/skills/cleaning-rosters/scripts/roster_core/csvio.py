@@ -6,6 +6,7 @@
 import csv
 import io
 import os
+import re
 import sys
 import tempfile
 import unicodedata
@@ -225,11 +226,34 @@ def check_encodable(rows, codec):
         raise RosterError("Shift_JIS で書けない文字があります: %s。--out-encoding utf-8 で書き出してください。" % "、".join(bad))
 
 
+_PLAIN_NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?$")
+
+
+def safe_cell(value):
+    """Excel・スプレッドシートで式として動く値の頭に ' を付ける（CSV の数式注入の対策）。
+
+    全角の「＝＋－＠」も日本語の Excel では式になるので、頭の1文字を NFKC でそろえてから見る。
+    ただの数（-100、+5 など）はそのまま残す。
+    根拠: https://owasp.org/www-community/attacks/CSV_Injection
+    """
+    if not isinstance(value, str) or not value:
+        return value
+    if value[0] in "\t\r\n":
+        return "'" + value
+    head = unicodedata.normalize("NFKC", value[0])
+    if head in ("=", "@"):
+        return "'" + value
+    if head in ("+", "-", "−") and not _PLAIN_NUMBER.match(unicodedata.normalize("NFKC", value).replace("−", "-")):
+        return "'" + value
+    return value
+
+
 def write_csv(path, rows, out_encoding="utf-8"):
     """rows を CSV に書く。書けたファイルの場所を返す。途中で失敗しても半端なファイルを残さない。"""
     codec = OUT_ENCODINGS.get(out_encoding.lower())
     if codec is None:
         raise RosterError("書き出しの文字コード「%s」には対応していません。utf-8 か cp932 を選んでください。" % out_encoding)
+    rows = [[safe_cell(v) for v in row] for row in rows]
     check_encodable(rows, codec)
     path = unique_path(path)
     folder = os.path.dirname(os.path.abspath(path))

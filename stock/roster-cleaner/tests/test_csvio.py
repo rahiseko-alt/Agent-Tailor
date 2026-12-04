@@ -149,5 +149,34 @@ class WriteTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.tmp.join("t.csv")))
 
 
+
+
+class FormulaGuardTest(unittest.TestCase):
+    """Excel で式として動く値は、頭に ' を付けて書き出す（CSV の数式注入の対策）。"""
+
+    def setUp(self):
+        self.tmp = support.TempDir()
+
+    def tearDown(self):
+        self.tmp.remove()
+
+    def test_formulas_are_neutralized(self):
+        from roster_core.csvio import safe_cell
+        for v in ["=cmd|calc", "＝HYPERLINK(\"x\")", "@SUM(A1)", "＠x", "+cmd", "-1+2", "\tx", "\rx", "\nx", "－cmd"]:
+            self.assertTrue(safe_cell(v).startswith("'"), v)
+
+    def test_plain_values_stay(self):
+        from roster_core.csvio import safe_cell
+        for v in ["山田", "03-1234-5678", "-100", "+5", "1.5", "", "a=b"]:
+            self.assertEqual(safe_cell(v), v)
+
+    def test_written_file_has_guard(self):
+        path = write_csv(os.path.join(self.tmp.path, "out.csv"), [["名前"], ["=cmd|calc"], ["山田"]])
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+        self.assertIn("'=cmd|calc", text)
+        self.assertIn("山田", text)
+
+
 if __name__ == "__main__":
     unittest.main()

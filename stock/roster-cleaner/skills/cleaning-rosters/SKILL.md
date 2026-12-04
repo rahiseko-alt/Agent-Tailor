@@ -88,6 +88,10 @@ description: This skill should be used when the user asks to clean, deduplicate,
 
 Drive に置くときは、ここで一度だけ「Drive の〇〇フォルダに作ってよいですか」と聞き、了承を得てから新しいファイルとして作る。
 
+- 表は Google スプレッドシートとして作る（Drive の接続の `create_file` に CSV の文字をそのまま中身として渡す）。変換できないときは CSV のまま置く。
+- 指定されたフォルダの中を見るときは、`search_files` に `parentId = '<フォルダのID>' and trashed = false` だけを渡す（名前や本文で探さない）。`nextPageToken` が無くなるまで続きを取り、同じ ID は1つにまとめる。
+- Drive に作った・直したら、同じ回のうちに、作業フォルダの `docs/drive/<Drive のファイル名>/` に同じ中身の CSV を置き、同じ場所の `README.md` に Drive 上のファイル名・識別番号・URL・目的・最後にそろえた日を書く。
+
 ## 良い結果の基準
 
 - 元のファイルと行数・列の並びが同じで、直したマスはすべて変更記録にある（変更前・変更後・直した内容）。
