@@ -73,12 +73,14 @@ def _ym_label(k):
 
 
 def check(months, agreement=None, warn_ratio=0.8, prior=()):
-    """months: [(月のラベル, 時間外の分, 法定休日労働の分[, 期間の終わりの日付])] を古い順に（協定の1年の分）。
+    """months: [(月のラベル, 時間外の分, 法定休日労働の分[, 期間の終わりの日付[, 欠け]]])] を古い順に（協定の1年の分）。
 
     prior: その前の月（古い順）。2〜6か月平均は年をまたいで数えるため（結果には出さない）。
     期間の終わりの日付があれば、2〜6か月平均を暦の月で数え、データの無い月があればその平均は「注意」にする
     （最初のデータの月より前は数えない）。日付が無ければ、並んだ月を続いた月として数える。
     協定の設定が法律の上限を超えていれば、法律の上限で確かめ、月によらない「注意」（month=None）を出す。
+    欠け（打刻漏れ・読めない行の数）のある月は実際の時間がわからないため、その月を含む2〜6か月平均と、
+    年の累計・月の上限を超えた回数が違反にならなかったときは「注意」（確かめきれない）を出す。
     違反と、上限の warn_ratio 以上に近づいた注意を返す。
     """
     a, msgs = clamp(agreement or Agreement())
@@ -90,8 +92,10 @@ def check(months, agreement=None, warn_ratio=0.8, prior=()):
     prior = [tuple(m) for m in prior]
     allm = prior + months
     dated = bool(allm) and all(len(m) > 3 and m[3] for m in allm)
+    inc = lambda m: len(m) > 4 and bool(m[4])  # noqa: E731
     if dated:
         by_ym = {_ym(m[3]): m[1] + m[2] for m in allm}
+        inc_ym = {_ym(m[3]) for m in allm if inc(m)}
         first = min(by_ym)
     else:
         prior = prior[-5:]
@@ -105,7 +109,7 @@ def check(months, agreement=None, warn_ratio=0.8, prior=()):
             out.append(Finding("違反", label, "時間外＋休日労働が月100時間以上（%s）" % _h(both)))
         elif both >= 100 * 60 * warn_ratio:
             out.append(Finding("注意", label, "時間外＋休日労働が月100時間に近い（%s）" % _h(both)))
-        gaps = set()
+        gaps, unsure = set(), set()
         for n in range(2, 7):
             if dated:
                 end = _ym(m[3])
@@ -113,22 +117,28 @@ def check(months, agreement=None, warn_ratio=0.8, prior=()):
                 if window[0] < first:
                     break
                 missing = [k for k in window if k not in by_ym]
+                partial = [_ym_label(k) for k in window if k in inc_ym]
                 total = sum(by_ym.get(k, 0) for k in window)
             else:
                 if i + 1 < n:
                     break
                 missing = []
+                partial = [x[0] for x in allm[i + 1 - n:i + 1] if inc(x)]
                 total = sum(x[1] + x[2] for x in allm[i + 1 - n:i + 1])
             avg = total / n
             if avg > 80 * 60:
                 out.append(Finding("違反", label, "時間外＋休日労働の%dか月平均が80時間を超える（%s%s）" % (
                     n, _h(round(avg)), "。データの無い月を0時間として" if missing else "")))
-                gaps = set()
+                gaps, unsure = set(), set()
                 break
             gaps.update(missing)
+            unsure.update(partial)
         if gaps:
             out.append(Finding("注意", label, "データの無い月があるため平均を確かめられません（%s）。2〜6か月平均80時間以内は、その月の勤怠も取り込んで確かめてください"
                                % "、".join(_ym_label(k) for k in sorted(gaps))))
+        if unsure:
+            out.append(Finding("注意", label, "勤怠に欠けのある月（%s）を含むため、2〜6か月平均80時間以内を確かめきれません。その月の勤怠を直して取り込み直してください"
+                               % "、".join(sorted(unsure))))
         if ot > a.monthly_limit:
             over45 += 1
             if not a.special:
@@ -145,6 +155,13 @@ def check(months, agreement=None, warn_ratio=0.8, prior=()):
         if total_ot > limit and not year_over:
             year_over = True
             out.append(Finding("違反", label, "時間外の累計が年の上限（%s）を超える（%s）" % (_h(limit), _h(total_ot))))
+    partial_months = [m[0] if not dated else _ym_label(_ym(m[3])) for m in months if inc(m)]
+    if months and partial_months and (not year_over or (a.special and over45 <= a.special_times)):
+        what = "年の累計" if not year_over else ""
+        if a.special and over45 <= a.special_times:
+            what += ("・" if what else "") + "月の上限を超えた回数（年%d回まで）" % a.special_times
+        out.append(Finding("注意", months[-1][0], "勤怠に欠けのある月（%s）があるため、%sは実際より少ないかもしれません"
+                           % ("、".join(partial_months), what)))
     return out
 
 

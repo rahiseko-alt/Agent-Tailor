@@ -19,6 +19,34 @@ def require_company(company):
 		frappe.throw("顧問先「%s」を見る権限がありません。" % company, frappe.PermissionError)
 
 
+def employee_restricted(user=None):
+	"""この人が、ユーザー権限で特定の社員（Employee）だけに絞られているか。"""
+	from frappe.permissions import get_user_permissions
+
+	return bool(get_user_permissions(user or frappe.session.user).get("Employee"))
+
+
+def visible_employees(company):
+	"""この顧問先で見てよい社員の集合。社員で絞られていない人は None（全員）。
+
+	勤怠の集計（36協定チェック）は SQL で読むため、社員で絞られた職員にはここで見てよい社員の行だけを渡す。
+	"""
+	if not employee_restricted():
+		return None
+	return set(frappe.get_list("Employee", filters={"company": company}, pluck="name", limit_page_length=0))
+
+
+def kintai_import_permission(doc, ptype=None, user=None):
+	"""勤怠の取り込みは顧問先の全員の勤怠を1つにまとめて持つため、社員で絞られた職員には開かせない。"""
+	if employee_restricted(user):
+		return False
+	return None
+
+
+def kintai_import_query(user=None):
+	return "1=0" if employee_restricted(user) else ""
+
+
 def kintai_rules(company):
 	c = frappe.get_cached_doc("Company", company)
 	hours = c.get("roumu_prescribed_hours") or 8

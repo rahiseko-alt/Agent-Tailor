@@ -28,3 +28,7 @@ doc_events = {
 	"Company": {"validate": "roumu_jp.site_setup.company_defaults", "after_insert": "roumu_jp.site_setup.assign_holiday_list"},
 	"Employee": {"validate": "roumu_jp.site_setup.employee_kintai_code"},
 }
+
+# 社員で絞られた職員には、顧問先の全員の勤怠をまとめた「勤怠の取り込み」を見せない（rules.kintai_import_permission）
+has_permission = {"Roumu Kintai Import": "roumu_jp.rules.kintai_import_permission"}
+permission_query_conditions = {"Roumu Kintai Import": "roumu_jp.rules.kintai_import_query"}
