@@ -13,6 +13,7 @@
 """
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -79,6 +80,8 @@ def _not_negative(convert, unit):
             v = convert(text)
         except ValueError:
             raise argparse.ArgumentTypeError("値 %s が読めません（0 以上の%sで書いてください）" % (text, unit))
+        if not math.isfinite(v):
+            raise argparse.ArgumentTypeError("値 %s は使えません。0 以上のふつうの%sで書いてください（0 は上限なし）" % (text, unit))
         if v < 0:
             raise argparse.ArgumentTypeError("値 %s は使えません。0 以上の%sで書いてください（0 は上限なし）" % (text, unit))
         return v

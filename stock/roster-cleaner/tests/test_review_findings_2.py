@@ -91,6 +91,20 @@ class NegativeLimitTest(unittest.TestCase):
                 self.assertNotIn("argument", err)
                 self.assertNotIn("上限は -1", err)
 
+    def test_not_finite_limits(self):
+        """nan・inf などの数でない値は、思わぬ問題ではなく指定の誤り（終了コード 2）にする。"""
+        p = self.tmp.write("a.csv", "氏名\n山田\n")
+        for opt in ("--max-rows", "--max-mb"):
+            for val in ("nan", "inf", "-inf", "NaN", "Infinity", "1e999"):
+                with self.subTest(opt=opt, val=val):
+                    code, _, err = support.run_cli("clean", p, "--col", "氏名=氏名", "--out-dir", self.tmp.join(),
+                                                   "%s=%s" % (opt, val))
+                    self.assertEqual(code, 2, err)
+                    self.assertIn(opt, err)
+                    self.assertIn("0 以上", err)
+                    self.assertNotIn("思わぬ問題", err)
+                    self.assertNotIn("Error", err)
+
     def test_zero_means_no_limit(self):
         p = self.tmp.write("a.csv", "氏名\n山田\n")
         code, _, err = support.run_cli("clean", p, "--col", "氏名=氏名", "--max-rows", "0", "--max-mb", "0",
