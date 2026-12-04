@@ -55,6 +55,8 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 
 入れ方の例: `/plugin marketplace add rahiseko-alt/Agent-Tailor` のあと `/plugin install minutes-maker@rahiseko-tailor`
 
+新しい製品は、ひな形から始めます: `sh templates/new-stock.sh <製品名> <表示名>`（例: `sh templates/new-stock.sh expense-tally 経費まとめ`）。必ず入れるもの（説明書・操作フロー・実画面の画像・テストの手順）の枠ができます。テストを書くまでは検査に合格しません。
+
 ## 入っているもの
 
 - `.claude/skills/` に [mattpocock/skills](https://github.com/mattpocock/skills) を 12 個インストール
