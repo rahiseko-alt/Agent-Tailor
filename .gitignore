@@ -1,2 +1,5 @@
 # Agent Tailor の作業フォルダ（顧客の資料が入るため、公開の置き場所に入れない）
 tailor/
+
+# Python が自動で作る一時ファイル
+__pycache__/
