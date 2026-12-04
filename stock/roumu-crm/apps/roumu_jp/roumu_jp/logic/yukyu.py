@@ -90,6 +90,28 @@ def periods(grant_list):
     return cur, prev
 
 
+def clip_to_period(apps, start, end, count_days=None):
+    """承認済みの休暇 [(始まり, 終わり, 日数)] のうち、期間 start〜end に入る部分だけを返す。
+
+    期間（付与日〜次の付与日の前日）をまたぐ休暇は、count_days(始まり, 終わり) で期間の中の日数を数える
+    （休日を除く数え方を渡す）。渡さないか数えられないときは暦の日数の割合で、0.5日単位で切り捨てる。
+    """
+    out = []
+    for f, t, days in apps:
+        days = float(days or 0)
+        lo, hi = max(f, start), min(t, end)
+        if lo > hi:
+            continue
+        if (lo, hi) == (f, t):
+            out.append((f, t, days))
+            continue
+        n = count_days(lo, hi) if count_days else None
+        if n is None:
+            n = math.floor(days * ((hi - lo).days + 1) / ((t - f).days + 1) * 2) / 2
+        out.append((lo, hi, min(max(float(n), 0), days)))
+    return out
+
+
 def split_taken(apps, as_of, count_days=None):
     """承認済みの休暇 [(始まり, 終わり, 日数)] を、基準日までに取った日数と、基準日より後の予定の日数に分ける。
 
@@ -104,8 +126,9 @@ def split_taken(apps, as_of, count_days=None):
         elif start > as_of:
             planned += days
         else:
-            if count_days:
-                part = float(count_days(start, as_of))
+            part = count_days(start, as_of) if count_days else None
+            if part is not None:
+                part = float(part)
             else:
                 part = math.floor(days * ((as_of - start).days + 1) / ((end - start).days + 1) * 2) / 2
             part = min(max(part, 0), days)

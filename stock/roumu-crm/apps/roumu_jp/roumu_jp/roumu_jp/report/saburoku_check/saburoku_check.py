@@ -25,15 +25,18 @@ def execute(filters=None):
 		order by i.modified""", (filters.company, add_months(start, -5), end), as_dict=True)
 	latest, dup = {}, set()
 	for r in rows:  # 同じ人・同じ期間が何回も取り込まれたら、新しい方を使う（「注意」に出す）
-		if (r.person, r.period_end) in latest and latest[(r.person, r.period_end)].parent != r.parent:
-			dup.add((r.person, r.period_end))
-		latest[(r.person, r.period_end)] = r
+		# 台帳の社員に結び付いた行は社員でまとめる（CSV の書き方が「氏名だけ」から「社員番号あり」に変わっても同じ人として数える）
+		key = ("社員", r.employee) if r.employee else ("勤怠", r.person)
+		old = latest.get((key, r.period_end))
+		if old and (old.parent != r.parent or old.person != r.person):
+			dup.add((key, r.period_end))
+		latest[(key, r.period_end)] = r
 	people = {}
-	for (person, _), r in sorted(latest.items(), key=lambda x: x[1].period_end):
-		people.setdefault(person, []).append(r)
+	for (key, _), r in sorted(latest.items(), key=lambda x: x[1].period_end):
+		people.setdefault(key, []).append(r)
 	a = agreement(filters.company)
 	data, setting = [], []
-	for person, months in sorted(people.items()):
+	for key, months in sorted(people.items(), key=lambda x: (x[1][-1].person, x[0])):
 		prior = [m for m in months if m.period_end < start]
 		months = [m for m in months if m.period_end >= start]
 		if not months:
@@ -45,7 +48,7 @@ def execute(filters=None):
 		for m in months:
 			if m.incomplete:
 				found.append(saburoku.Finding("注意", str(m.period_end), INCOMPLETE % m.incomplete))
-			if (person, m.period_end) in dup:
+			if (key, m.period_end) in dup:
 				found.append(saburoku.Finding("注意", str(m.period_end),
 					"同じ月の勤怠が複数の取り込みにあり、新しい方だけを数えています（分けて取り込んだときは1つにまとめて取り込み直してください）"))
 		by_month = {}
@@ -57,7 +60,7 @@ def execute(filters=None):
 			if filters.only_issues and level == "問題なし":
 				continue
 			data.append({
-				"person": person, "employee": m.employee, "period": "%s〜%s" % (m.period_start, m.period_end),
+				"person": m.person, "employee": m.employee, "period": "%s〜%s" % (m.period_start, m.period_end),
 				"overtime": kintai.fmt(m.ot_minutes), "holiday": kintai.fmt(m.holiday_minutes),
 				"total": kintai.fmt(m.ot_minutes + m.holiday_minutes), "level": level,
 				"message": " / ".join(x.message for x in sorted(fs, key=lambda x: x.level != "違反")),

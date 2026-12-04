@@ -12,33 +12,33 @@ def leave_type_of(company):
 
 
 def _leave_apps(employee, lt, start, end):
-	"""承認済みの休暇の申請のうち、始まりが start〜end のもの [(始まり, 終わり, 日数, 半日, 半日の日)]。"""
+	"""承認済みの休暇の申請のうち、start〜end に1日でもかかるもの [(始まり, 終わり, 日数, 半日, 半日の日)]。"""
 	return [(getdate(a.from_date), getdate(a.to_date), a.total_leave_days, a.half_day, a.half_day_date)
 			for a in frappe.get_all("Leave Application", {
 				"employee": employee, "leave_type": lt, "status": "Approved", "docstatus": 1,
-				"from_date": ["between", [start, end]]},
+				"from_date": ["<=", end], "to_date": [">=", start]},
 				["from_date", "to_date", "total_leave_days", "half_day", "half_day_date"])]
 
 
-def _days_until(employee, lt, start, as_of, half_day, half_day_date):
-	"""start〜as_of の休暇の日数（休日を除く。Frappe HR と同じ数え方）。数えられなければ None。"""
-	half = 1 if half_day and half_day_date and getdate(half_day_date) <= as_of else 0
+def _count(employee, lt, a, b, half_day, half_day_date):
+	"""a〜b の休暇の日数（休日を除く。Frappe HR と同じ数え方）。数えられなければ None。"""
+	half = 1 if half_day and half_day_date and a <= getdate(half_day_date) <= b else 0
 	try:
 		from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
-		return get_number_of_leave_days(employee, lt, start, as_of, half, half_day_date if half else None)
+		return get_number_of_leave_days(employee, lt, a, b, half, half_day_date if half else None)
 	except Exception:
 		return None
 
 
 def _taken(employee, lt, start, end, as_of):
-	"""基準日までに取った日数と、基準日より後の予定の日数。
+	"""期間 start〜end の中で、基準日までに取った日数と、基準日より後の予定の日数。
 
-	基準日をまたぐ休暇は、基準日までの分を休日を除いて数える（数えられなければ暦の割合で、0.5日単位の切り捨て）。
+	期間や基準日をまたぐ休暇は、その中の分だけを休日を除いて数える（数えられなければ暦の割合で、0.5日単位の切り捨て）。
 	"""
 	taken = planned = 0
 	for f, t, days, half_day, half_day_date in _leave_apps(employee, lt, start, end):
-		n = _days_until(employee, lt, f, as_of, half_day, half_day_date) if f <= as_of < t else None
-		a, b = yukyu.split_taken([(f, t, days)], as_of, (lambda x, y: n) if n is not None else None)
+		count = lambda x, y, h=half_day, hd=half_day_date: _count(employee, lt, x, y, h, hd)
+		a, b = yukyu.split_taken(yukyu.clip_to_period([(f, t, days)], start, end, count), as_of, count)
 		taken += a
 		planned += b
 	return float(taken), float(planned)

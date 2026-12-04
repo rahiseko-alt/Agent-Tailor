@@ -49,6 +49,7 @@ def run():
 	_future_leave(check, yk)
 	_overlap_and_incomplete(check, s36)
 	_kintai_code_unique(check)
+	_saburoku_by_employee(check, s36)
 	_permission(check, yk, s36)
 
 	p = frappe.get_all("Roumu Procedure", {"company": CLIENT, "kind": "健康保険・厚生年金 資格取得届"}, ["due_date", "event_date"])
@@ -120,6 +121,55 @@ def _overlap_and_incomplete(check, s36):
 			  "欠けのある月は36協定チェックで要確認（%s）" % (r[0] if r else "行が無い"))
 	finally:
 		frappe.delete_doc("Roumu Kintai Import", doc.name, ignore_permissions=True, force=True)
+
+
+def _import(company, title, text):
+	doc = frappe.get_doc({"doctype": "Roumu Kintai Import", "company": company, "title": title})
+	doc.flags.ignore_mandatory = True
+	doc.insert(ignore_permissions=True)
+	f = frappe.get_doc({"doctype": "File", "file_name": title + ".csv", "attached_to_doctype": doc.doctype,
+						"attached_to_name": doc.name, "attached_to_field": "csv_file",
+						"content": text.encode("utf-8"), "is_private": 1}).insert(ignore_permissions=True)
+	doc.csv_file = f.file_url
+	doc.save(ignore_permissions=True)
+	doc.tally()
+	return doc
+
+
+def _saburoku_by_employee(check, s36):
+	"""CSV の書き方が「氏名だけ」から「社員番号あり」に変わっても、台帳の同じ社員として年の上限を数える。
+
+	佐藤 花子に、氏名だけの CSV で 2026年4〜8月、社員番号ありの CSV で 9月〜2027年1月、毎月40時間の時間外を入れる。
+	どちらか片方だけなら年200時間だが、合わせると400時間で年360時間を超える。
+	"""
+	import datetime as dt
+	from roumu_jp.demo import CLIENT
+
+	def rows(months, with_code):
+		out = []
+		for y, mo in months:
+			d, n = dt.date(y, mo, 1), 0
+			while n < 10:
+				if d.weekday() < 5:
+					out.append(("E002," if with_code else "") + "佐藤 花子,%s,9:00,22:00,60" % d.strftime("%Y/%m/%d"))
+					n += 1
+				d += dt.timedelta(days=1)
+		return out
+
+	a = rows([(2026, m) for m in range(4, 9)], False)
+	b = rows([(2026, 9), (2026, 10), (2026, 11), (2026, 12), (2027, 1)], True)
+	docs = []
+	try:
+		docs.append(_import(CLIENT, "自己テスト氏名だけ", "氏名,日付,出勤,退勤,休憩\n" + "\n".join(a) + "\n"))
+		docs.append(_import(CLIENT, "自己テスト番号あり", "社員番号,氏名,日付,出勤,退勤,休憩\n" + "\n".join(b) + "\n"))
+		emp = frappe.db.get_value("Employee", {"company": CLIENT, "roumu_kintai_code": "E002"})
+		_, out = s36({"company": CLIENT})
+		mine = [r for r in out if r.get("employee") == emp]
+		check(any("年の上限" in (r.get("message") or "") and r.get("level") == "違反" for r in mine),
+			  "書き方の違う CSV に分かれても、同じ社員の年の時間外を合わせて数える（%s 行）" % len(mine))
+	finally:
+		for d in docs:
+			frappe.delete_doc("Roumu Kintai Import", d.name, ignore_permissions=True, force=True)
 
 
 def _kintai_code_unique(check):

@@ -31,8 +31,9 @@ class CsvError(ValueError):
 
 
 # 1回に取り込める大きさの上限（大きすぎると分の計算でメモリと時間を使い切るため）
+# 行数は、100人の顧問先の4か月分ほど。勤務の長さの合計の上限は kintai.MAX_TOTAL_MINUTES
 MAX_BYTES = 10 * 1024 * 1024
-MAX_ROWS = 50000
+MAX_ROWS = 10000
 
 
 def check_size(n_bytes):

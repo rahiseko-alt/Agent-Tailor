@@ -89,6 +89,30 @@ class CsvLimitTest(unittest.TestCase):
         finally:
             csvin.MAX_ROWS = old
 
+    def test_total_minutes_cap(self):
+        old = kintai.MAX_TOTAL_MINUTES
+        kintai.MAX_TOTAL_MINUTES = 9 * 60 * 2
+        try:
+            shifts, _, _ = csvin.to_shifts("氏名,日付,出勤,退勤\n" + "山田,2026/12/0%d,9:00,18:00\n" * 3 % (1, 2, 3))
+            with self.assertRaises(kintai.KintaiError) as c:
+                kintai.calculate(shifts)
+            self.assertIn("時間の合計", str(c.exception))
+            kintai.calculate(shifts[:2])
+        finally:
+            kintai.MAX_TOTAL_MINUTES = old
+
+    def test_at_row_cap_finishes_in_time(self):
+        """上限ちょうど（1万行・1日8時間）でも、画面のボタンの待ち時間（約120秒）より十分早く終わる。"""
+        import time
+        rows = ["氏名,日付,出勤,退勤,休憩"] + ["社員%03d,2026/%02d/%02d,9:00,18:00,60" % (
+            i % 400, 1 + (i // 400) % 12, 1 + i % 28) for i in range(csvin.MAX_ROWS)]
+        t = time.time()
+        shifts, errors, _ = csvin.to_shifts("\n".join(rows) + "\n")
+        kintai.monthly_summary(kintai.calculate(shifts), kintai.Rules())
+        self.assertEqual(len(shifts), csvin.MAX_ROWS)
+        self.assertLess(time.time() - t, 60)
+        self.assertLessEqual(kintai.total_minutes(shifts), kintai.MAX_TOTAL_MINUTES)
+
     def test_too_large(self):
         old = csvin.MAX_BYTES
         csvin.MAX_BYTES = 10
@@ -99,7 +123,7 @@ class CsvLimitTest(unittest.TestCase):
                 csvin.check_size(11)
         finally:
             csvin.MAX_BYTES = old
-        self.assertEqual(csvin.MAX_ROWS, 50000)
+        self.assertEqual(csvin.MAX_ROWS, 10000)
         self.assertEqual(csvin.MAX_BYTES, 10 * 1024 * 1024)
 
 
@@ -183,6 +207,20 @@ class SaburokuLawTest(unittest.TestCase):
 
 class YukyuTakenTest(unittest.TestCase):
     """R03: 基準日より後の休暇は「取得」に数えず「予定」に出す。"""
+
+    def test_clip_to_grant_period(self):
+        """付与日（4/1）をまたぐ 3/30〜4/3 の5日は、前の期間に2日・今の期間に3日（休日を除く数え方を渡したとき）。"""
+        apps = [(D(2026, 3, 30), D(2026, 4, 3), 5)]
+        count = lambda a, b: (b - a).days + 1
+        self.assertEqual(yukyu.clip_to_period(apps, D(2026, 4, 1), D(2027, 3, 31), count), [(D(2026, 4, 1), D(2026, 4, 3), 3.0)])
+        self.assertEqual(yukyu.clip_to_period(apps, D(2025, 4, 1), D(2026, 3, 31), count), [(D(2026, 3, 30), D(2026, 3, 31), 2.0)])
+        # 数えられないときは暦の割合で切り捨て（前の期間 2/5×5=2、今の期間 3/5×5=3）
+        self.assertEqual(yukyu.clip_to_period(apps, D(2026, 4, 1), D(2027, 3, 31), lambda a, b: None)[0][2], 3.0)
+        # 期間の外の休暇は入らない
+        self.assertEqual(yukyu.clip_to_period(apps, D(2027, 4, 1), D(2028, 3, 31)), [])
+
+    def test_split_falls_back_when_count_fails(self):
+        self.assertEqual(yukyu.split_taken([(D(2026, 12, 3), D(2026, 12, 6), 4)], D(2026, 12, 4), lambda a, b: None), (2, 2))
 
     def test_split(self):
         apps = [(D(2026, 11, 2), D(2026, 11, 3), 2), (D(2027, 1, 12), D(2027, 1, 13), 2),

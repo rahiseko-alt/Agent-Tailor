@@ -30,7 +30,10 @@ class RoumuKintaiImport(Document):
 		except csvin.CsvError as e:
 			frappe.throw(str(e))
 		rules = kintai_rules(self.company)
-		results = kintai.calculate(shifts, rules)
+		try:
+			results = kintai.calculate(shifts, rules)
+		except kintai.KintaiError as e:
+			frappe.throw(str(e))
 		monthly = kintai.monthly_summary(results, rules, unreadable=[(p, d) for _, p, d in meta["error_rows"]])
 		emp, ambiguous = _employee_map(self.company)
 

@@ -157,9 +157,23 @@ def _break_check(worked, brk):
     return None
 
 
+# 1回に計算する勤務の長さの合計の上限（分）。分ごとに区分を付けるため、これを超えると画面のボタンからの
+# 集計がサーバーの待ち時間（約120秒）とメモリを超えるおそれがある。1万行×10時間ほど
+MAX_TOTAL_MINUTES = 6_000_000
+
+
+def total_minutes(shifts):
+    """勤務の長さ（出勤から退勤まで）の合計。打刻漏れの行は数えない。"""
+    return sum((s.end - s.start) % DAY for s in shifts if s.start is not None and s.end is not None)
+
+
 def calculate(shifts, rules=None):
     """勤務の並びを計算し、行ごとの Result の並びを返す（入力と同じ順）。"""
     rules = rules or Rules()
+    total = total_minutes(shifts)
+    if total > MAX_TOTAL_MINUTES:
+        raise KintaiError("勤務の時間の合計が多すぎます（%d 時間）。1回に集計できるのは %d 時間までです。月ごと・人ごとに分けてください。"
+                          % (total // 60, MAX_TOTAL_MINUTES // 60))
     results = []
     labeled = []  # (Result, [(minute, label)])
     seen = {}
