@@ -11,7 +11,18 @@ EMAIL_CASE_NOTE = "メールの大文字小文字だけが違う"
 DEFAULT_FUZZY = 0.8
 # 「似ている」の比べを行う行数の上限（行の組を総当たりに近く比べるので、行が多いと時間がかかる）。
 # 「同じ」の比べは、この上限に関係なく全部の行で行う。上げるときは dupes に --fuzzy-max-rows を付ける（0 で上限なし）
+# 行数の上限の内でも組の数が多すぎることがあるので、下の FUZZY_MAX_PAIRS（比べる組の数の上限）でも止める
 FUZZY_MAX_ROWS = 20000
+# 「似ている」の比べで比べる組の数の上限。組の数は、似ている決まりごとに、まとめ（--block の値が同じ行。
+# --block が無ければ全部の行で1つ）の中の行数 n から n×(n-1)/2 を出して足したもの（その列が空の行は数えない）。
+# 測った時間（架空の名簿で測った。Python は1コアで動く。2026-12-04）:
+#   - 最悪に近い名簿（姓が5つ・名も「〜子」「〜郎」だけで、ほとんどの組が似ている）・度合い 0.5:
+#     2,000 行（約200万組）で約10秒。「会社名+氏名」を比べると約12秒。同じ名簿・度合い 0.8 なら約3.5秒
+#   - よくある名簿（姓50・名50）・度合い 0.8: 2,000 行で約0.6秒。決まり2つ（氏名・会社名＋氏名）の 1,414 行（約200万組）で約1.7秒
+#   - 上限が無いと、よくある名簿でも、決まり2つの 5,000 行（約2,500万組）で約21秒、10,000 行で約83秒、
+#     氏名だけの 20,000 行（約2億組）で約64秒かかった。--block 都道府県（47 のまとめ）なら 20,000 行（約850万組）で約8秒
+# 超えたら「同じ」の比べだけを行い、知らせる。dupes に --fuzzy-max-pairs で変える（0 で上限なし）
+FUZZY_MAX_PAIRS = 2_000_000
 STRENGTH_ORDER = {"高": 0, "中": 1, "低": 2}
 
 
@@ -93,6 +104,62 @@ class _Union:
             self.parent[max(ra, rb)] = min(ra, rb)
 
 
+class _Normalizer:
+    """行のセルを列の種類に合わせて整え、比べる形（key）を覚えておく。"""
+
+    def __init__(self, table, types, opt):
+        self.table, self.types, self.opt = table, types, opt
+        self.cache = {}
+
+    def result(self, rownum, row, idx):
+        k = (rownum, idx)
+        if k not in self.cache:
+            kind = self.types.get(idx) or default_kind(self.table.header[idx])
+            self.cache[k] = normalize(kind, cell(row, idx), self.opt, self.table.header[idx])
+        return self.cache[k]
+
+    def key(self, rownum, row, idx):
+        return self.result(rownum, row, idx).key
+
+    def keys_of(self, rownum, row, idxs):
+        parts = [self.key(rownum, row, i) for i in idxs]
+        return None if any(p == "" for p in parts) else parts
+
+
+def _rows(table):
+    return [(n, r) for n, r in table.data() if not is_blank(r)]
+
+
+def _fuzzy_blocks(norm, rows, idxs, block_idx):
+    """似ている比べのまとめ {まとめの値: [(行番号, 比べる文字)…]}。比べる列か --block の列が空の行は入れない。"""
+    blocks = OrderedDict()
+    for n, r in rows:
+        k = norm.keys_of(n, r, idxs)
+        if k is None:
+            continue
+        b = tuple(norm.key(n, r, i) for i in block_idx)
+        if block_idx and any(x == "" for x in b):
+            continue
+        blocks.setdefault(b, []).append((n, " ".join(k)))
+    return blocks
+
+
+def fuzzy_pair_count(table, types, rules, opt, block=None):
+    """似ている比べで比べる組の数（似ている決まりごと・まとめごとの n×(n-1)/2 の合計）。FUZZY_MAX_PAIRS と比べる。"""
+    fuzzy = [r for r in rules if r.threshold is not None]
+    if not fuzzy:
+        return 0
+    rows = _rows(table)
+    norm = _Normalizer(table, types, opt)
+    block_idx = [table.find_col(c) for c in (block or [])]
+    total = 0
+    for rule in fuzzy:
+        idxs = [table.find_col(c) for c in rule.cols]
+        total += sum(len(items) * (len(items) - 1) // 2
+                     for items in _fuzzy_blocks(norm, rows, idxs, block_idx).values())
+    return total
+
+
 def find_duplicates(table, types, rules, opt, block=None):
     """重複の候補のグループを返す。
 
@@ -102,19 +169,10 @@ def find_duplicates(table, types, rules, opt, block=None):
     戻り値: [{"rows": [行番号…], "strength": グループで一番強い確からしさ（高|中|低）,
               "reasons": {行番号: [理由…]}, "row_strength": {行番号: その行の確からしさ}}]
     """
-    rows = [(n, r) for n, r in table.data() if not is_blank(r)]
+    rows = _rows(table)
     by_num = dict(rows)
-    cache = {}
-
-    def result(rownum, row, idx):
-        k = (rownum, idx)
-        if k not in cache:
-            kind = types.get(idx) or default_kind(table.header[idx])
-            cache[k] = normalize(kind, cell(row, idx), opt, table.header[idx])
-        return cache[k]
-
-    def key(rownum, row, idx):
-        return result(rownum, row, idx).key
+    norm = _Normalizer(table, types, opt)
+    result, key, keys_of = norm.result, norm.key, norm.keys_of
 
     def email_case_only(a, b, idxs):
         """a と b のメールが、@より前の大文字小文字だけ違うか（比べる形は同じで、書いてある値が違う）。"""
@@ -127,10 +185,6 @@ def find_duplicates(table, types, rules, opt, block=None):
 
     def is_id(idx):
         return (types.get(idx) or default_kind(table.header[idx])) == "id"
-
-    def keys_of(rownum, row, idxs):
-        parts = [key(rownum, row, i) for i in idxs]
-        return None if any(p == "" for p in parts) else parts
 
     block_idx = [table.find_col(c) for c in (block or [])]
     uf = _Union()
@@ -172,16 +226,7 @@ def find_duplicates(table, types, rules, opt, block=None):
                     cased = all(a.casefold() == b.casefold() for a, b in zip(k0, k))
                     add(first, other, "%sの%s" % (rule.label, ID_CASE_NOTE if cased else ID_SPACE_NOTE), "低")
             continue
-        blocks = OrderedDict()
-        for n, r in rows:
-            k = keys_of(n, r, idxs)
-            if k is None:
-                continue
-            b = tuple(key(n, r, i) for i in block_idx)
-            if block_idx and any(x == "" for x in b):
-                continue
-            blocks.setdefault(b, []).append((n, " ".join(k)))
-        for items in blocks.values():
+        for items in _fuzzy_blocks(norm, rows, idxs, block_idx).values():
             fi = FuzzyIndex(items)
             for i, j, ratio in fi.pairs(rule.threshold):
                 (a, sa), (b, sb) = items[i], items[j]
