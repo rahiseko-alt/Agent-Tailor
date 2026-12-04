@@ -1,0 +1,195 @@
+"""顧問先から届く勤怠の CSV を読み、kintai.Shift の並びにする。標準ライブラリだけ。
+
+文字コード（UTF-8・BOM付き・Shift_JIS・UTF-16・EUC-JP）と区切り（カンマ・タブ）を自動で見分ける。
+列名は、よくある書き方を自動で見分ける。合わないときは列の対応を渡す。
+"""
+import csv
+import datetime as _dt
+import io
+import re
+import unicodedata
+
+from .kintai import Shift
+
+ALIASES = {
+    "id": ["社員番号", "従業員番号", "従業員コード", "社員コード", "個人コード", "id"],
+    "person": ["氏名", "名前", "社員名", "従業員名", "従業員", "スタッフ名"],
+    "date": ["日付", "勤務日", "出勤日", "年月日", "日"],
+    "start": ["出勤", "出勤時刻", "始業", "始業時刻", "開始", "開始時刻", "出社", "出社時刻", "打刻（出勤）"],
+    "end": ["退勤", "退勤時刻", "終業", "終業時刻", "終了", "終了時刻", "退社", "退社時刻", "打刻（退勤）"],
+    "break": ["休憩", "休憩時間", "休憩（分）", "休憩分"],
+    "break_start": ["休憩開始", "休憩開始時刻", "休憩入"],
+    "break_end": ["休憩終了", "休憩終了時刻", "休憩戻"],
+}
+
+LABELS = {"id": "社員番号", "person": "氏名", "date": "日付", "start": "出勤", "end": "退勤", "break": "休憩",
+          "break_start": "休憩開始", "break_end": "休憩終了"}
+
+
+class CsvError(ValueError):
+    pass
+
+
+def _norm(s):
+    return "".join(unicodedata.normalize("NFKC", s or "").split()).casefold()
+
+
+def decode(data):
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8")
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16")
+    for codec in ("utf-8", "cp932", "euc_jp"):
+        try:
+            return data.decode(codec)
+        except UnicodeDecodeError:
+            continue
+    raise CsvError("文字コードを見分けられませんでした。CSV（UTF-8）で保存し直してください。")
+
+
+def read_rows(data):
+    text = decode(data) if isinstance(data, bytes) else data
+    if not text.strip():
+        raise CsvError("ファイルが空です。")
+    first = text.split("\n", 1)[0]
+    delim = "\t" if first.count("\t") > first.count(",") else ","
+    return list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
+
+
+def find_columns(header, mapping=None):
+    """列の位置 {役割: 番号}。mapping は {役割: 列名} で、自動の見分けより優先する。"""
+    names = [_norm(h) for h in header]
+    cols = {}
+    for role, alias in ALIASES.items():
+        wanted = [mapping[role]] if mapping and mapping.get(role) else alias
+        for w in wanted:
+            if _norm(w) in names:
+                cols[role] = names.index(_norm(w))
+                break
+    if mapping:
+        for role, name in mapping.items():
+            if name and role not in cols:
+                raise CsvError("列「%s」（%s）が見つかりません。ファイルにある列: %s" % (name, LABELS.get(role, role), "、".join(header)))
+    missing = [LABELS[r] for r in ("date", "start", "end") if r not in cols]
+    if "person" not in cols and "id" not in cols:
+        missing.insert(0, "氏名か社員番号")
+    if missing:
+        raise CsvError("必要な列が見つかりません: %s。ファイルにある列: %s" % ("、".join(missing), "、".join(header)))
+    return cols
+
+
+_DATE_FULL = re.compile(r"^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?$")
+_DATE_MD = re.compile(r"^(\d{1,2})[/\-.月](\d{1,2})日?$")
+
+
+def parse_date(s, year=None):
+    t = unicodedata.normalize("NFKC", s or "").strip()
+    t = re.sub(r"[(（].*?[)）]$", "", t).strip()
+    if not t:
+        return None
+    m = _DATE_FULL.match(t)
+    if m:
+        return _dt.date(int(m[1]), int(m[2]), int(m[3]))
+    if re.fullmatch(r"\d{8}", t):
+        return _dt.date(int(t[:4]), int(t[4:6]), int(t[6:]))
+    m = _DATE_MD.match(t)
+    if m:
+        if not year:
+            raise CsvError("日付「%s」に年がありません。何年の記録かを指定してください。" % s)
+        return _dt.date(int(year), int(m[1]), int(m[2]))
+    raise CsvError("日付「%s」が読めません（例: 2026/12/01）" % s)
+
+
+def parse_time(s):
+    """「9:00」「09:00:00」「25:30」「9時30分」「0930」を 0時からの分に。空は None。"""
+    t = unicodedata.normalize("NFKC", s or "").strip()
+    if t in ("", "-", "--", "ー", "―"):
+        return None
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", t) or re.fullmatch(r"(\d{1,2})時(?:(\d{1,2})分)?", t)
+    if not m and re.fullmatch(r"\d{3,4}", t):
+        m = re.fullmatch(r"(\d{1,2})(\d{2})", t)
+    if not m:
+        raise CsvError("時刻「%s」が読めません（例: 9:00、25:30）" % s)
+    h, mi = int(m[1]), int(m[2] or 0)
+    if mi >= 60 or h > 47:
+        raise CsvError("時刻「%s」がおかしいです" % s)
+    return h * 60 + mi
+
+
+def parse_minutes(s):
+    """休憩「60」「1:00」「1時間」「1.5」（時間）を分に。空は 0。"""
+    t = unicodedata.normalize("NFKC", s or "").strip()
+    if t in ("", "-"):
+        return 0
+    if re.fullmatch(r"\d+", t):
+        return int(t)
+    m = re.fullmatch(r"(\d+):(\d{2})", t)
+    if m:
+        return int(m[1]) * 60 + int(m[2])
+    m = re.fullmatch(r"(\d+)時間(?:(\d+)分)?", t)
+    if m:
+        return int(m[1]) * 60 + int(m[2] or 0)
+    m = re.fullmatch(r"(\d+)分", t)
+    if m:
+        return int(m[1])
+    m = re.fullmatch(r"(\d+)\.(\d+)", t)
+    if m:
+        return round(float(t) * 60)
+    raise CsvError("休憩「%s」が読めません（例: 60、1:00）" % s)
+
+
+def to_shifts(data, mapping=None, year=None):
+    """CSV（バイト列か文字）から (shifts, errors) を返す。読めない行は errors に入れ、止めない。"""
+    rows = read_rows(data)
+    header = rows[0]
+    cols = find_columns(header, mapping)
+    shifts, errors = [], []
+
+    def get(row, role):
+        i = cols.get(role)
+        return row[i] if i is not None and i < len(row) else ""
+
+    for n, row in enumerate(rows[1:], start=2):
+        if not any(c.strip() for c in row):
+            continue
+        try:
+            d = parse_date(get(row, "date"), year)
+            if d is None:
+                raise CsvError("日付が空です")
+            pid = get(row, "id").strip()
+            name = " ".join(unicodedata.normalize("NFKC", get(row, "person")).split())
+            person = pid or name
+            if not person:
+                raise CsvError("氏名（社員番号）が空です")
+            s = Shift(person=person, work_date=d, start=parse_time(get(row, "start")), end=parse_time(get(row, "end")),
+                      break_minutes=parse_minutes(get(row, "break")), row=n)
+            if "break_start" in cols and "break_end" in cols:
+                bs, be = parse_time(get(row, "break_start")), parse_time(get(row, "break_end"))
+                if bs is not None and be is not None:
+                    s.break_start, s.break_end = bs, be
+            if s.end is not None and s.start is not None and s.end >= 24 * 60:
+                # 25:30 のような書き方はそのまま（始業日から数えた分）
+                pass
+            shifts.append(s)
+        except CsvError as e:
+            errors.append((n, str(e)))
+    return shifts, errors, {"person_name": "person" in cols}
+
+
+def safe_cell(value):
+    """Excel で式として動く値の頭に ' を付ける（CSV の数式注入の対策）。"""
+    if not isinstance(value, str) or not value:
+        return value
+    head = unicodedata.normalize("NFKC", value[0])
+    if value[0] in "\t\r\n" or head in ("=", "@"):
+        return "'" + value
+    if head in ("+", "-") and not re.fullmatch(r"[+-]?\d+(\.\d+)?", unicodedata.normalize("NFKC", value)):
+        return "'" + value
+    return value
+
+
+def write_csv(rows):
+    """BOM 付き UTF-8 の CSV（Excel で文字化けしない）のバイト列。"""
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\r\n").writerows([[safe_cell(v) for v in r] for r in rows])
+    return ("﻿" + buf.getvalue()).encode("utf-8")

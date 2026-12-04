@@ -1,0 +1,275 @@
+{
+ "app": "roumu_jp",
+ "charts": [],
+ "content": "[{\"id\": \"h1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>労務管理</b></span>\", \"col\": 12}}, {\"id\": \"nc0\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"期限切れの手続き\", \"col\": 4}}, {\"id\": \"nc1\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"7日以内が期限の手続き\", \"col\": 4}}, {\"id\": \"nc2\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"まだの次の対応（相談）\", \"col\": 4}}, {\"id\": \"h2\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>よく使う画面</b></span>\", \"col\": 12}}, {\"id\": \"sc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"手続き\", \"col\": 3}}, {\"id\": \"sc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"相談記録\", \"col\": 3}}, {\"id\": \"sc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"勤怠の取り込み\", \"col\": 3}}, {\"id\": \"sc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"顧問先\", \"col\": 3}}, {\"id\": \"sc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"社員\", \"col\": 3}}, {\"id\": \"sc5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"36協定チェック\", \"col\": 3}}, {\"id\": \"sc6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"有給5日チェック\", \"col\": 3}}]",
+ "creation": "2026-12-04 12:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "briefcase",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Roumu",
+ "links": [],
+ "modified": "2026-12-04 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Roumu JP",
+ "name": "Roumu",
+ "number_cards": [
+  {
+   "label": "期限切れの手続き",
+   "number_card_name": "Overdue Procedures"
+  },
+  {
+   "label": "7日以内が期限の手続き",
+   "number_card_name": "Procedures Due In 7 Days"
+  },
+  {
+   "label": "まだの次の対応（相談）",
+   "number_card_name": "Open Next Actions"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [],
+ "sequence_id": 1.0,
+ "shortcuts": [
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "手続き",
+   "link_to": "Roumu Procedure",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "相談記録",
+   "link_to": "Roumu Contact Log",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "勤怠の取り込み",
+   "link_to": "Roumu Kintai Import",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "顧問先",
+   "link_to": "Company",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "社員",
+   "link_to": "Employee",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "label": "36協定チェック",
+   "link_to": "Saburoku Check",
+   "type": "Report"
+  },
+  {
+   "color": "Grey",
+   "label": "有給5日チェック",
+   "link_to": "Yukyu Check",
+   "type": "Report"
+  }
+ ],
+ "sidebar_items": [
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "house",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "ホーム",
+   "link_to": "Roumu",
+   "link_type": "Workspace",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "building-2",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "顧問先",
+   "link_to": "Company",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "users",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "社員",
+   "link_to": "Employee",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "calendar-clock",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "手続き",
+   "link_to": "Roumu Procedure",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "messages-square",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "相談記録",
+   "link_to": "Roumu Contact Log",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "clock",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "勤怠の取り込み",
+   "link_to": "Roumu Kintai Import",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "shield-check",
+   "indent": 1,
+   "keep_closed": 0,
+   "label": "チェック",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Section Break"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "36協定チェック",
+   "link_to": "Saburoku Check",
+   "link_type": "Report",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "有給5日チェック",
+   "link_to": "Yukyu Check",
+   "link_type": "Report",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "palmtree",
+   "indent": 1,
+   "keep_closed": 0,
+   "label": "休暇",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Section Break"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "休暇の申請",
+   "link_to": "Leave Application",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "休暇の割り当て",
+   "link_to": "Leave Allocation",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "休日の一覧",
+   "link_to": "Holiday List",
+   "link_type": "DocType",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link"
+  }
+ ],
+ "standard": 1,
+ "title": "労務管理",
+ "type": "Workspace"
+}

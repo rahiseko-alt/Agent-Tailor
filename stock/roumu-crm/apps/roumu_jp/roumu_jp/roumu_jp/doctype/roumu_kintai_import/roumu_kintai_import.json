@@ -1,0 +1,224 @@
+{
+ "actions": [],
+ "autoname": "KNT-.YYYY.-.#####",
+ "creation": "2026-12-04 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "title",
+  "csv_file",
+  "year",
+  "cb1",
+  "status",
+  "tallied_at",
+  "detail_file",
+  "monthly_file",
+  "sb_map",
+  "col_id",
+  "col_person",
+  "col_date",
+  "cb2",
+  "col_start",
+  "col_end",
+  "col_break",
+  "col_break_start",
+  "col_break_end",
+  "sb_sum",
+  "summary",
+  "sb_find",
+  "findings",
+  "rules_used"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "顧問先",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "description": "例: 2026年12月分",
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "名前",
+   "reqd": 1
+  },
+  {
+   "description": "顧問先の勤怠システムや Excel から書き出した CSV。氏名（か社員番号）・日付・出勤・退勤・休憩の列があれば読めます",
+   "fieldname": "csv_file",
+   "fieldtype": "Attach",
+   "label": "勤怠の CSV",
+   "reqd": 1
+  },
+  {
+   "fieldname": "year",
+   "fieldtype": "Int",
+   "label": "年（日付に年が無いとき）"
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "下書き",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "状態",
+   "options": "下書き\n集計済み\n読めない行あり",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tallied_at",
+   "fieldtype": "Datetime",
+   "label": "集計した日時",
+   "read_only": 1
+  },
+  {
+   "fieldname": "detail_file",
+   "fieldtype": "Attach",
+   "label": "日別明細（CSV）",
+   "read_only": 1
+  },
+  {
+   "fieldname": "monthly_file",
+   "fieldtype": "Attach",
+   "label": "月別集計（CSV）",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sb_map",
+   "fieldtype": "Section Break",
+   "label": "列の対応（自動で見分けられないときだけ）"
+  },
+  {
+   "fieldname": "col_id",
+   "fieldtype": "Data",
+   "label": "社員番号の列名"
+  },
+  {
+   "fieldname": "col_person",
+   "fieldtype": "Data",
+   "label": "氏名の列名"
+  },
+  {
+   "fieldname": "col_date",
+   "fieldtype": "Data",
+   "label": "日付の列名"
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "col_start",
+   "fieldtype": "Data",
+   "label": "出勤の列名"
+  },
+  {
+   "fieldname": "col_end",
+   "fieldtype": "Data",
+   "label": "退勤の列名"
+  },
+  {
+   "fieldname": "col_break",
+   "fieldtype": "Data",
+   "label": "休憩の列名"
+  },
+  {
+   "fieldname": "col_break_start",
+   "fieldtype": "Data",
+   "label": "休憩開始の列名"
+  },
+  {
+   "fieldname": "col_break_end",
+   "fieldtype": "Data",
+   "label": "休憩終了の列名"
+  },
+  {
+   "fieldname": "sb_sum",
+   "fieldtype": "Section Break",
+   "label": "月別集計"
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Table",
+   "label": "月別集計",
+   "options": "Roumu Kintai Monthly",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_find",
+   "fieldtype": "Section Break",
+   "label": "要確認"
+  },
+  {
+   "fieldname": "findings",
+   "fieldtype": "Table",
+   "label": "要確認",
+   "options": "Roumu Kintai Finding",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rules_used",
+   "fieldtype": "Small Text",
+   "label": "使った決まり",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-04 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Roumu JP",
+ "name": "Roumu Kintai Import",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR User",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}
