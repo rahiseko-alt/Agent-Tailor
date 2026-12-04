@@ -4,11 +4,14 @@ from collections import OrderedDict, defaultdict
 from . import RosterError
 from .csvio import cell, is_blank
 from .fuzzy import FuzzyIndex
-from .normalize import ID_CASE_NOTE, default_kind, normalize
+from .normalize import ID_CASE_NOTE, ID_SPACE_NOTE, default_kind, id_loose, normalize
 
 EMAIL_CASE_NOTE = "メールの大文字小文字だけが違う"
 
 DEFAULT_FUZZY = 0.8
+# 「似ている」の比べを行う行数の上限（行の組を総当たりに近く比べるので、行が多いと時間がかかる）。
+# 「同じ」の比べは、この上限に関係なく全部の行で行う。上げるときは dupes に --fuzzy-max-rows を付ける（0 で上限なし）
+FUZZY_MAX_ROWS = 20000
 STRENGTH_ORDER = {"高": 0, "中": 1, "低": 2}
 
 
@@ -122,6 +125,9 @@ def find_duplicates(table, types, rules, opt, block=None):
                     return True
         return False
 
+    def is_id(idx):
+        return (types.get(idx) or default_kind(table.header[idx])) == "id"
+
     def keys_of(rownum, row, idxs):
         parts = [key(rownum, row, i) for i in idxs]
         return None if any(p == "" for p in parts) else parts
@@ -143,23 +149,28 @@ def find_duplicates(table, types, rules, opt, block=None):
         same_reason = "%sが同じ" % rule.label
         if rule.threshold is None:
             same = OrderedDict()
-            folded = OrderedDict()  # 大文字小文字を無視した形 → {比べる形: 最初の行}
+            # 番号の列は大文字小文字・空白・ハイフンを、ほかの列は大文字小文字を無視した形 → {比べる形: 最初の行}
+            folded = OrderedDict()
+            ids = [is_id(i) for i in idxs]
             for n, r in rows:
                 k = keys_of(n, r, idxs)
                 if k is not None:
                     same.setdefault(tuple(k), []).append(n)
-                    folded.setdefault(tuple(p.casefold() for p in k), OrderedDict()).setdefault(tuple(k), n)
+                    loose = tuple(id_loose(p) if q else p.casefold() for p, q in zip(k, ids))
+                    folded.setdefault(loose, OrderedDict()).setdefault(tuple(k), n)
             for members in same.values():
                 for other in members[1:]:
                     reason = same_reason
                     if email_case_only(members[0], other, idxs):
                         reason = "%s（%s）" % (same_reason, EMAIL_CASE_NOTE)
                     add(members[0], other, reason, same_strength)
-            # 番号の列: 大文字小文字だけが違う組は「同じ」とせず、確からしさ 低 の要確認として出す
+            # 番号の列: 大文字小文字だけ・空白とハイフンの有無だけが違う組は「同じ」とせず、確からしさ 低 の要確認として出す
             for variants in folded.values():
-                firsts = list(variants.values())
-                for other in firsts[1:]:
-                    add(firsts[0], other, "%sの%s" % (rule.label, ID_CASE_NOTE), "低")
+                items = list(variants.items())
+                k0, first = items[0]
+                for k, other in items[1:]:
+                    cased = all(a.casefold() == b.casefold() for a, b in zip(k0, k))
+                    add(first, other, "%sの%s" % (rule.label, ID_CASE_NOTE if cased else ID_SPACE_NOTE), "低")
             continue
         blocks = OrderedDict()
         for n, r in rows:

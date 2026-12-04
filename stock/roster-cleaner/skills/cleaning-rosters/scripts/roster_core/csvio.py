@@ -252,18 +252,22 @@ _PLAIN_NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?$")
 def safe_cell(value):
     """Excel・スプレッドシートで式として動く値の頭に ' を付ける（CSV の数式注入の対策）。
 
-    全角の「＝＋－＠」も日本語の Excel では式になるので、頭の1文字を NFKC でそろえてから見る。
-    ただの数（-100、+5 など）はそのまま残す。
+    対象: 先頭がタブ・改行（CR・LF）の値と、最初の空白でない文字が = + - @ の値（議事録メーカーと同じ決まり）。
+    全角の「＝＋－＠」も日本語の Excel では式になるので、その1文字を NFKC でそろえてから見る。
+    ただの数（-100、+5 など。前後に空白があっても）はそのまま残す。
     根拠: https://owasp.org/www-community/attacks/CSV_Injection
     """
     if not isinstance(value, str) or not value:
         return value
     if value[0] in "\t\r\n":
         return "'" + value
-    head = unicodedata.normalize("NFKC", value[0])
+    body = value.lstrip()
+    if not body:
+        return value
+    head = unicodedata.normalize("NFKC", body[0])
     if head in ("=", "@"):
         return "'" + value
-    if head in ("+", "-", "−") and not _PLAIN_NUMBER.match(unicodedata.normalize("NFKC", value).replace("−", "-")):
+    if head in ("+", "-", "−") and not _PLAIN_NUMBER.match(unicodedata.normalize("NFKC", body).strip().replace("−", "-")):
         return "'" + value
     return value
 

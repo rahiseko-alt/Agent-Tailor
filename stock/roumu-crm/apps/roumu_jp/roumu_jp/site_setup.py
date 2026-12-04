@@ -38,6 +38,7 @@ def complete_setup(office_name="社労士事務所"):
 	ss.save()
 	ensure_holiday_list()
 	frappe.db.set_value("Company", office_name, "default_holiday_list", HOLIDAY_LIST)
+	assign_holiday_lists()
 	frappe.db.commit()
 
 
@@ -65,3 +66,36 @@ def company_defaults(doc, method=None):
 	"""顧問先を足したとき、休日の一覧が空なら「祝日と土日」を入れる。"""
 	if not doc.get("default_holiday_list") and frappe.db.exists("Holiday List", HOLIDAY_LIST):
 		doc.default_holiday_list = HOLIDAY_LIST
+
+
+def assign_holiday_list(company, method=None):
+	"""会社に休日の一覧を割り当てる（v16 の Frappe HR は、割り当ての記録が無いと休暇の日数を数えられない）。"""
+	name = company if isinstance(company, str) else company.name
+	hl = frappe.db.get_value("Company", name, "default_holiday_list") or (
+		HOLIDAY_LIST if frappe.db.exists("Holiday List", HOLIDAY_LIST) else None)
+	if not hl or frappe.db.exists("Holiday List Assignment",
+								 {"applicable_for": "Company", "assigned_to": name, "docstatus": 1}):
+		return
+	a = frappe.get_doc({"doctype": "Holiday List Assignment", "applicable_for": "Company", "assigned_to": name,
+						"holiday_list": hl, "from_date": frappe.db.get_value("Holiday List", hl, "from_date")})
+	a.insert(ignore_permissions=True)
+	a.submit()
+
+
+def assign_holiday_lists():
+	"""割り当てが無い会社すべてに、休日の一覧を割り当てる（前の版から移した場所でも動くように）。"""
+	for c in frappe.get_all("Company", pluck="name"):
+		assign_holiday_list(c)
+
+
+def employee_kintai_code(doc, method=None):
+	"""勤怠の社員番号は、同じ顧問先の中で1人だけにする（勤怠と社員を取り違えないため）。"""
+	code = " ".join((doc.get("roumu_kintai_code") or "").split())
+	if not code:
+		return
+	doc.roumu_kintai_code = code
+	other = frappe.db.get_value("Employee", {"company": doc.company, "roumu_kintai_code": code, "name": ["!=", doc.name]},
+								["name", "employee_name"], as_dict=True)
+	if other:
+		frappe.throw("勤怠の社員番号「%s」は、同じ顧問先の %s（%s）に使われています。社員ごとに違う番号を入れてください。"
+					 % (code, other.employee_name or other.name, other.name), title="勤怠の社員番号が重なっています")

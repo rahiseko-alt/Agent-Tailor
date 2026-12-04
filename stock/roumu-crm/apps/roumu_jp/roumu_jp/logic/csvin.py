@@ -30,6 +30,18 @@ class CsvError(ValueError):
     pass
 
 
+# 1回に取り込める大きさの上限（大きすぎると分の計算でメモリと時間を使い切るため）
+# 行数は、100人の顧問先の4か月分ほど。勤務の長さの合計の上限は kintai.MAX_TOTAL_MINUTES
+MAX_BYTES = 10 * 1024 * 1024
+MAX_ROWS = 10000
+
+
+def check_size(n_bytes):
+    if n_bytes > MAX_BYTES:
+        raise CsvError("ファイルが大きすぎます（%.1f MB）。1回に取り込めるのは %d MB までです。月ごと・人ごとに分けてください。"
+                       % (n_bytes / 1024 / 1024, MAX_BYTES // (1024 * 1024)))
+
+
 def _norm(s):
     return "".join(unicodedata.normalize("NFKC", s or "").split()).casefold()
 
@@ -48,12 +60,18 @@ def decode(data):
 
 
 def read_rows(data):
+    check_size(len(data) if isinstance(data, bytes) else len(data.encode("utf-8")))
     text = decode(data) if isinstance(data, bytes) else data
     if not text.strip():
         raise CsvError("ファイルが空です。")
     first = text.split("\n", 1)[0]
     delim = "\t" if first.count("\t") > first.count(",") else ","
-    return list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
+    rows = []
+    for row in csv.reader(io.StringIO(text, newline=""), delimiter=delim):
+        rows.append(row)
+        if len(rows) > MAX_ROWS + 1:  # 見出しの1行を除いて数える
+            raise CsvError("行が多すぎます。1回に取り込めるのは %d 行までです。月ごと・人ごとに分けてください。" % MAX_ROWS)
+    return rows
 
 
 def find_columns(header, mapping=None):
@@ -82,6 +100,13 @@ _DATE_FULL = re.compile(r"^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?$")
 _DATE_MD = re.compile(r"^(\d{1,2})[/\-.月](\d{1,2})日?$")
 
 
+def _date(s, y, m, d):
+    try:
+        return _dt.date(int(y), int(m), int(d))
+    except ValueError:
+        raise CsvError("日付「%s」はありえない日です（月や日を確かめてください）" % s) from None
+
+
 def parse_date(s, year=None):
     t = unicodedata.normalize("NFKC", s or "").strip()
     t = re.sub(r"[(（].*?[)）]$", "", t).strip()
@@ -89,14 +114,14 @@ def parse_date(s, year=None):
         return None
     m = _DATE_FULL.match(t)
     if m:
-        return _dt.date(int(m[1]), int(m[2]), int(m[3]))
+        return _date(s, m[1], m[2], m[3])
     if re.fullmatch(r"\d{8}", t):
-        return _dt.date(int(t[:4]), int(t[4:6]), int(t[6:]))
+        return _date(s, t[:4], t[4:6], t[6:])
     m = _DATE_MD.match(t)
     if m:
         if not year:
             raise CsvError("日付「%s」に年がありません。何年の記録かを指定してください。" % s)
-        return _dt.date(int(year), int(m[1]), int(m[2]))
+        return _date(s, year, m[1], m[2])
     raise CsvError("日付「%s」が読めません（例: 2026/12/01）" % s)
 
 
@@ -139,11 +164,14 @@ def parse_minutes(s):
 
 
 def to_shifts(data, mapping=None, year=None):
-    """CSV（バイト列か文字）から (shifts, errors) を返す。読めない行は errors に入れ、止めない。"""
+    """CSV（バイト列か文字）から (shifts, errors, meta) を返す。読めない行は errors に入れ、止めない。
+
+    meta["error_rows"]: 読めない行の [(行, 社員か None, 日付か None)]。どの人・どの月の勤怠が欠けたかを示すため。
+    """
     rows = read_rows(data)
     header = rows[0]
     cols = find_columns(header, mapping)
-    shifts, errors = [], []
+    shifts, errors, error_rows = [], [], []
 
     def get(row, role):
         i = cols.get(role)
@@ -152,13 +180,14 @@ def to_shifts(data, mapping=None, year=None):
     for n, row in enumerate(rows[1:], start=2):
         if not any(c.strip() for c in row):
             continue
+        pid = get(row, "id").strip()
+        name = " ".join(unicodedata.normalize("NFKC", get(row, "person")).split())
+        person = pid or name
+        d = None
         try:
             d = parse_date(get(row, "date"), year)
             if d is None:
                 raise CsvError("日付が空です")
-            pid = get(row, "id").strip()
-            name = " ".join(unicodedata.normalize("NFKC", get(row, "person")).split())
-            person = pid or name
             if not person:
                 raise CsvError("氏名（社員番号）が空です")
             s = Shift(person=person, work_date=d, start=parse_time(get(row, "start")), end=parse_time(get(row, "end")),
@@ -173,7 +202,8 @@ def to_shifts(data, mapping=None, year=None):
             shifts.append(s)
         except CsvError as e:
             errors.append((n, str(e)))
-    return shifts, errors, {"person_name": "person" in cols}
+            error_rows.append((n, person or None, d))
+    return shifts, errors, {"person_name": "person" in cols, "error_rows": error_rows}
 
 
 def safe_cell(value):

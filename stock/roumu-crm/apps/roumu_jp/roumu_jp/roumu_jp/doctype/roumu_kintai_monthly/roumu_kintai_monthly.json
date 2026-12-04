@@ -1,6 +1,6 @@
 {
  "actions": [],
- "creation": "2026-12-04 18:00:00.000000",
+ "creation": "2026-12-05 09:00:00.000000",
  "doctype": "DocType",
  "editable_grid": 0,
  "engine": "InnoDB",
@@ -19,6 +19,7 @@
   "night_ot",
   "night_holiday",
   "notes",
+  "incomplete",
   "ot_minutes",
   "holiday_minutes"
  ],
@@ -113,6 +114,12 @@
    "label": "要確認の数"
   },
   {
+   "description": "打刻漏れ・読めない行の数。0 でなければ、この月の合計は足りない（36協定チェックで要確認）",
+   "fieldname": "incomplete",
+   "fieldtype": "Int",
+   "label": "数えられなかった行"
+  },
+  {
    "fieldname": "ot_minutes",
    "fieldtype": "Int",
    "hidden": 1,
@@ -128,7 +135,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-04 18:00:00.000000",
+ "modified": "2026-12-05 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Roumu JP",
  "name": "Roumu Kintai Monthly",

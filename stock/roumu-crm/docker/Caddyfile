@@ -1,0 +1,16 @@
+# 事務所の他のパソコンから HTTPS で開くための入口（sh setup.sh https で動く）。
+# Caddy の公式の作り方: tls internal（https://caddyserver.com/docs/caddyfile/directives/tls）で、
+# この仕組みの中だけの認証局（ルート証明書）を作り、証明書を自動で出し直す。
+# ルート証明書は sh setup.sh cert で取り出し、職員のパソコンに入れる。
+{
+	admin off
+	skip_install_trust
+	default_sni {$ROUMU_HOST}
+	auto_https disable_redirects
+}
+
+https://{$ROUMU_HOST}:8443 {
+	tls internal
+	encode gzip
+	reverse_proxy frontend:8080
+}

@@ -3,6 +3,7 @@ import frappe
 from frappe.utils import add_days, add_months, getdate, today
 
 from roumu_jp.logic import yukyu
+from roumu_jp.rules import require_company
 from roumu_jp.setup import PAID_LEAVE
 
 
@@ -10,12 +11,47 @@ def leave_type_of(company):
 	return frappe.db.get_value("Company", company, "roumu_paid_leave_type") or PAID_LEAVE
 
 
+def _leave_apps(employee, lt, start, end):
+	"""承認済みの休暇の申請のうち、start〜end に1日でもかかるもの [(始まり, 終わり, 日数, 半日, 半日の日)]。"""
+	return [(getdate(a.from_date), getdate(a.to_date), a.total_leave_days, a.half_day, a.half_day_date)
+			for a in frappe.get_all("Leave Application", {
+				"employee": employee, "leave_type": lt, "status": "Approved", "docstatus": 1,
+				"from_date": ["<=", end], "to_date": [">=", start]},
+				["from_date", "to_date", "total_leave_days", "half_day", "half_day_date"])]
+
+
+def _count(employee, lt, a, b, half_day, half_day_date):
+	"""a〜b の休暇の日数（休日を除く。Frappe HR と同じ数え方）。数えられなければ None。"""
+	half = 1 if half_day and half_day_date and a <= getdate(half_day_date) <= b else 0
+	try:
+		from hrms.hr.doctype.leave_application.leave_application import get_number_of_leave_days
+		return get_number_of_leave_days(employee, lt, a, b, half, half_day_date if half else None)
+	except Exception:
+		return None
+
+
+def _taken(employee, lt, start, end, as_of):
+	"""期間 start〜end の中で、基準日までに取った日数と、基準日より後の予定の日数。
+
+	期間や基準日をまたぐ休暇は、その中の分だけを休日を除いて数える（数えられなければ暦の割合で、0.5日単位の切り捨て）。
+	"""
+	taken = planned = 0
+	for f, t, days, half_day, half_day_date in _leave_apps(employee, lt, start, end):
+		count = lambda x, y, h=half_day, hd=half_day_date: _count(employee, lt, x, y, h, hd)
+		a, b = yukyu.split_taken(yukyu.clip_to_period([(f, t, days)], start, end, count), as_of, count)
+		taken += a
+		planned += b
+	return float(taken), float(planned)
+
+
 def rows_for(company, as_of):
+	require_company(company)
 	lt = leave_type_of(company)
 	out = []
-	for e in frappe.get_all("Employee", {"company": company, "status": "Active"},
-							["name", "employee_name", "date_of_joining", "roumu_days_per_week", "roumu_hours_per_week"],
-							order_by="name"):
+	# get_list: 見る人の権限（ユーザー権限で絞った社員など）に従う
+	for e in frappe.get_list("Employee", filters={"company": company, "status": "Active"},
+							 fields=["name", "employee_name", "date_of_joining", "roumu_days_per_week", "roumu_hours_per_week"],
+							 order_by="name", limit_page_length=0):
 		if not e.date_of_joining:
 			out.append({"employee": e.name, "employee_name": e.employee_name, "status": "入社日が空です"})
 			continue
@@ -34,16 +70,20 @@ def rows_for(company, as_of):
 			row["status"] = "まだ付与日前"
 			out.append(row)
 			continue
-		gd, days = g[-1]
-		deadline = add_days(nxt[0][0], -1) if nxt else None
-		taken = frappe.db.sql("""select coalesce(sum(total_leave_days), 0) from `tabLeave Application`
-			where employee=%s and leave_type=%s and status='Approved' and docstatus=1
-			and from_date between %s and %s""", (e.name, lt, gd, deadline or as_of))[0][0]
-		status, remain, five_deadline = yukyu.five_day_check(gd, days, float(taken), as_of)
-		allocated = frappe.db.exists("Leave Allocation", {"employee": e.name, "leave_type": lt, "from_date": gd,
-														  "docstatus": 1})
-		row.update({"grant_date": gd, "granted": days, "taken": float(taken), "five_deadline": five_deadline,
-					"status": status, "allocated": "済み" if allocated else "まだ", "_to_date": deadline})
+		cur, prev = yukyu.periods(g)
+		gd, days, period_end = cur
+		deadline = add_days(nxt[0][0], -1) if nxt else period_end
+		taken, planned = _taken(e.name, lt, gd, deadline, as_of)
+		status, remain, five_deadline = yukyu.five_day_check(gd, days, taken, as_of)
+		prev_status = ""
+		if prev:
+			p_taken, _ = _taken(e.name, lt, prev[0], prev[2], as_of)
+			prev_status = yukyu.previous_status(prev[0], prev[1], p_taken, as_of)
+		allocated = frappe.get_list("Leave Allocation", filters={"employee": e.name, "leave_type": lt, "from_date": gd,
+																 "docstatus": 1}, pluck="name", limit_page_length=1)
+		row.update({"grant_date": gd, "granted": days, "taken": taken, "planned": planned,
+					"five_deadline": five_deadline, "status": status, "previous": prev_status,
+					"allocated": "済み" if allocated else "まだ", "_to_date": deadline})
 		out.append(row)
 	return out
 
@@ -52,6 +92,7 @@ def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	if not filters.company:
 		return columns(), []
+	require_company(filters.company)
 	as_of = getdate(filters.as_of or today())
 	data = rows_for(filters.company, as_of)
 	for r in data:
@@ -63,6 +104,7 @@ def execute(filters=None):
 def create_allocations(company, as_of=None):
 	"""直近の付与で、まだ休暇の割り当てが無い人に割り当てを作る（作る前に画面で確かめる）。"""
 	frappe.only_for(("HR Manager", "System Manager"))
+	require_company(company)
 	lt = leave_type_of(company)
 	made, failed = [], []
 	for r in rows_for(company, getdate(as_of or today())):
@@ -96,9 +138,11 @@ def columns():
 		{"fieldname": "days_per_week", "label": "週の所定日数", "fieldtype": "Float", "precision": 1, "width": 90},
 		{"fieldname": "grant_date", "label": "直近の付与日", "fieldtype": "Date", "width": 100},
 		{"fieldname": "granted", "label": "付与日数", "fieldtype": "Int", "width": 80},
-		{"fieldname": "taken", "label": "取得日数", "fieldtype": "Float", "precision": 1, "width": 80},
+		{"fieldname": "taken", "label": "取得日数（基準日まで）", "fieldtype": "Float", "precision": 1, "width": 110},
+		{"fieldname": "planned", "label": "予定（承認済み・基準日より後）", "fieldtype": "Float", "precision": 1, "width": 110},
 		{"fieldname": "five_deadline", "label": "5日の期限", "fieldtype": "Date", "width": 100},
 		{"fieldname": "status", "label": "年5日", "fieldtype": "Data", "width": 120},
+		{"fieldname": "previous", "label": "前の期間の年5日", "fieldtype": "Data", "width": 170},
 		{"fieldname": "allocated", "label": "休暇の割り当て", "fieldtype": "Data", "width": 100},
 		{"fieldname": "next_grant", "label": "次の付与日", "fieldtype": "Date", "width": 100},
 		{"fieldname": "next_days", "label": "次の付与日数", "fieldtype": "Int", "width": 90},

@@ -24,9 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from roster_core import RosterError  # noqa: E402
 from roster_core.clean import CHANGE_HEADER, ISSUE_HEADER, clean_table, describe_types, drop_rows, parse_rows  # noqa: E402
 from roster_core.csvio import MAX_MB, MAX_ROWS, cell, is_blank, output_path, read_table, write_csv  # noqa: E402
-from roster_core.dupes import default_rules, duplicate_rows, find_duplicates, parse_rule  # noqa: E402
+from roster_core.dupes import FUZZY_MAX_ROWS, default_rules, duplicate_rows, find_duplicates, parse_rule  # noqa: E402
 from roster_core.normalize import TYPE_LABELS, Options, guess_type, resolve_type  # noqa: E402
-from roster_core.reconcile import DEFAULT_HINT, reconcile  # noqa: E402
+from roster_core.reconcile import DEFAULT_HINT, HINT_MAX_PAIRS, reconcile  # noqa: E402
 from roster_core.dupes import parse_threshold  # noqa: E402
 
 EXIT_OK, EXIT_INPUT, EXIT_USAGE, EXIT_BUG = 0, 1, 2, 3
@@ -139,6 +139,9 @@ def build_parser():
                    help="この列が似ていれば重複の候補（例: 氏名:0.8）。度合いを書かなければ 0.8")
     s.add_argument("--block", metavar="列[+列]",
                    help="似ているかの比べを、この列が同じ行どうしだけに絞る（例: 郵便番号）。行が多いときに速くなる")
+    s.add_argument("--fuzzy-max-rows", type=_not_negative(int, "整数"), default=FUZZY_MAX_ROWS, metavar="行数",
+                   help="似ているかの比べを行う行数の上限（ふつうは %d。超えたら「同じ」の比べだけを行う。0 で上限なし）"
+                        % FUZZY_MAX_ROWS)
     _types_opts(s)
     _common(s)
 
@@ -156,6 +159,9 @@ def build_parser():
     s.add_argument("--label-b", default="B", metavar="名前", help="B の呼び名")
     s.add_argument("--hint", default=str(DEFAULT_HINT), metavar="度合い",
                    help="片方だけの行に、もう片方の似ている行を書き添える度合い（ふつうは 0.8。0 で書かない）")
+    s.add_argument("--hint-max-pairs", type=_not_negative(int, "整数"), default=HINT_MAX_PAIRS, metavar="組",
+                   help="似ている行の書き添えで比べる組（Aだけの行数×Bだけの行数）の上限（ふつうは %d。超えたら書き添えを省く。0 で上限なし）"
+                        % HINT_MAX_PAIRS)
     s.add_argument("--header-row-b", type=int, metavar="行", help="B の見出しの行（A と違うときだけ）")
     _types_opts(s)
     _common(s)
@@ -291,6 +297,18 @@ def cmd_dupes(args):
         rules = default_rules({t.names[i]: k for i, k in types.items()})
         if not rules:
             raise RosterError("重複を探す列が決まりません。--key 電話 や --fuzzy 氏名 のように指定してください。")
+    count = t.data_count()
+    fuzzy = [r for r in rules if r.threshold is not None]
+    if fuzzy and args.fuzzy_max_rows and count > args.fuzzy_max_rows:
+        rules = [r for r in rules if r.threshold is None]
+        print("データが %d 行あり、似ているかの比べの上限（%d 行）を超えるため、似ているかの比べは行いませんでした"
+              "（%s）。「同じ」の比べは全部の行で行います。似ているかの比べも行うときは、時間がかかってよければ "
+              "--fuzzy-max-rows %d のように上限を上げるか（0 で上限なし）、--block 郵便番号 のように絞ってください。"
+              % (count, args.fuzzy_max_rows, "、".join("%sが似ている" % r.label for r in fuzzy),
+                 max(count, args.fuzzy_max_rows * 2)))
+        if not rules:
+            print("「同じ」の比べの指定が無いため、重複の候補は探していません。ファイルは書き出していません。")
+            return
     print("重複とみなす決まり: %s" % "、".join(
         "%sが同じ" % r.label if r.threshold is None else "%sが似ている（%d%%以上）" % (r.label, round(r.threshold * 100))
         for r in rules))
@@ -330,7 +348,8 @@ def cmd_match(args):
         hint = 0 if float(args.hint) == 0 else parse_threshold(args.hint)
     except ValueError:
         hint = parse_threshold(args.hint)  # 数でなければ、日本語の誤りの文を出す
-    out, summary = reconcile(ta, tb, keys, types, pairs, compare, make_options(args), args.label_a, args.label_b, hint)
+    out, summary = reconcile(ta, tb, keys, types, pairs, compare, make_options(args), args.label_a, args.label_b, hint,
+                             args.hint_max_pairs)
     name = "%s_と_%s_突合結果.csv" % (ta.stem, tb.stem)
     path = write_csv(output_path(out_dir(args, args.file_a), name), out, args.out_encoding)
     print("突き合わせた列: %s" % "＋".join(summary["key_cols"]))
@@ -341,6 +360,11 @@ def cmd_match(args):
             + ["%s（%s）" % (c, args.label_b) for c in summary["only_b_cols"]]))
     print("結果: %s" % "、".join("%s %d" % kv for kv in summary["counts"].items()))
     print("書き出したファイル: %s" % os.path.abspath(path))
+    if summary["hint_skipped"]:
+        print("注意: 片方だけの行が多いため（%sだけ×%sだけで %d 組）、似ている相手の書き添えを省きました（上限 %d 組）。"
+              "番号の書き方が A と B で違うなら、先に clean で書き方をそろえてください。時間がかかってもよければ "
+              "--hint-max-pairs 0 で上限をなくせます。"
+              % (args.label_a, args.label_b, summary["hint_pairs"], args.hint_max_pairs))
 
 
 def cmd_drop_rows(args):

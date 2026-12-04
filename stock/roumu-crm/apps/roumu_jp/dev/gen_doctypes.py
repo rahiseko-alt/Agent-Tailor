@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from roumu_jp.logic.deadlines import NAMES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "roumu_jp", "roumu_jp", "doctype")
-MODIFIED = "2026-12-04 18:00:00.000000"
+MODIFIED = "2026-12-05 09:00:00.000000"
 PERMS = [
     {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "report": 1, "export": 1, "print": 1, "email": 1, "share": 1},
     {"role": "HR Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "report": 1, "export": 1, "print": 1, "email": 1, "share": 1},
@@ -127,6 +127,8 @@ DOCTYPES = {
             f("night_ot", "Data", "時間外かつ深夜"),
             f("night_holiday", "Data", "休日かつ深夜"),
             f("notes", "Int", "要確認の数", in_list_view=1, columns=1),
+            f("incomplete", "Int", "数えられなかった行",
+              description="打刻漏れ・読めない行の数。0 でなければ、この月の合計は足りない（36協定チェックで要確認）"),
             f("ot_minutes", "Int", "法定時間外（分）", hidden=1),
             f("holiday_minutes", "Int", "法定休日労働（分）", hidden=1),
         ]),

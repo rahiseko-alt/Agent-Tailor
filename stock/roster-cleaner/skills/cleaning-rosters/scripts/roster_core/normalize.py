@@ -449,9 +449,10 @@ def norm_id(s, opt):
     st = _Steps(s).apply(width, L_WIDTH)
     st.apply(lambda v: re.sub(r"(?<=[0-9A-Za-z])%s(?=[0-9A-Za-z])" % _DASH_CLASS, "-", v), L_DASH)
     st.apply(lambda v: tidy_spaces(v, "half"), L_SPACE)
-    # 番号は ABC123 と abc123 を別のものとして比べる（幅と空白の違いだけを無視する）。
-    # 大文字小文字だけが違う組は、重複探し・突き合わせで「要確認」として知らせる（id_case_hint）
-    return Result(st.value, nows(st.value), st.changes)
+    # 番号は書いてあるとおりに比べる。そろえるのは幅（全角半角）・横棒の種類・前後の空白・続いた空白だけ。
+    # ABC123 と abc123、AB 123 と AB123、AB-123 と AB123 は別の番号として比べ、
+    # 重複探し・突き合わせで「要確認」として知らせる（id_loose）
+    return Result(st.value, st.value, st.changes)
 
 
 def norm_text(s, opt):
@@ -464,10 +465,17 @@ def norm_keep(s, opt):
 
 
 ID_CASE_NOTE = "大文字小文字だけが違う（同じ番号か別の番号か、要確認）"
+ID_SPACE_NOTE = "空白・ハイフンの有無だけが違う（同じ番号か別の番号か、要確認）"
+_ID_SEPARATORS = re.compile(r"[\s\-]")
+
+
+def id_loose(key):
+    """番号の比べる形から、大文字小文字・空白・ハイフンの違いを除いた形（知らせを出すためだけに使う）。"""
+    return _ID_SEPARATORS.sub("", key).casefold()
 
 
 def default_kind(header):
-    """種類が指定されていない列の比べ方。見出しが番号らしければ番号として（大文字小文字を区別して）比べる。"""
+    """種類が指定されていない列の比べ方。見出しが番号らしければ番号として（大文字小文字・空白・ハイフンを区別して）比べる。"""
     return "id" if guess_type(header or "") == "id" else "text"
 
 

@@ -136,8 +136,30 @@ class SourceCheckTest(unittest.TestCase):
         self.assertIsNone(tc.source_problem("00:12:45 山田 太郎", utterances))
         self.assertIn("見当たりません", tc.source_problem("00:12:45 鈴木 一郎", utterances))
         self.assertIn("見当たりません", tc.source_problem("00:12:00 山田 太郎", utterances))
-        # 最後の発言は、始まり以後ならどこでもよい
+        # 最後の発言は、始まりから10分以内まで
         self.assertIsNone(tc.source_problem("00:20:00 鈴木", utterances))
+        self.assertIsNone(tc.source_problem("00:23:10 鈴木", utterances))
+
+    def test_last_utterance_without_end_is_limited(self):
+        # 外部レビュー3: 終わりの無い最後の発言は、始まりから10分を過ぎた時刻を通さない
+        utterances = [{"time": "00:12:30", "speaker": "山田 太郎", "text": "見積もりは私が"},
+                      {"time": "00:13:10", "speaker": "鈴木 一郎", "text": "了解です"}]
+        problem = tc.source_problem("00:23:11 鈴木", utterances)
+        self.assertIsNotNone(problem)
+        self.assertIn("10分", problem)
+        self.assertIsNotNone(tc.source_problem("05:00:00 鈴木", utterances))
+        # 会議の長さが分かれば、その終わりまで通す
+        self.assertIsNone(tc.source_problem("00:40:00 鈴木", utterances, meeting_end=45 * 60))
+        self.assertIsNotNone(tc.source_problem("00:50:00 鈴木", utterances, meeting_end=45 * 60))
+        # 分数は変えられる
+        self.assertIsNone(tc.source_problem("00:30:00 鈴木", utterances, tail_minutes=20))
+
+    def test_meeting_length_from_minutes(self):
+        self.assertEqual(tc.meeting_length_seconds({"time": "10:00〜10:30"}), 30 * 60)
+        self.assertEqual(tc.meeting_length_seconds({"時刻": "13:00-14:15"}), 75 * 60)
+        self.assertIsNone(tc.meeting_length_seconds({"time": "10:00"}))
+        self.assertIsNone(tc.meeting_length_seconds({}))
+        self.assertIsNone(tc.meeting_length_seconds({"time": "10:30〜10:00"}))
 
     def test_source_speaker_must_be_full_name_or_surname(self):
         # レビュー2: 「山」の1文字は「山田 太郎」と一致させない

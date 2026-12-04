@@ -25,5 +25,6 @@ scheduler_events = {
 }
 
 doc_events = {
-	"Company": {"validate": "roumu_jp.site_setup.company_defaults"},
+	"Company": {"validate": "roumu_jp.site_setup.company_defaults", "after_insert": "roumu_jp.site_setup.assign_holiday_list"},
+	"Employee": {"validate": "roumu_jp.site_setup.employee_kintai_code"},
 }

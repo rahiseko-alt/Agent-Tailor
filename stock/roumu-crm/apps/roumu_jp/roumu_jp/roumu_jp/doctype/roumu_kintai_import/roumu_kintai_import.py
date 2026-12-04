@@ -1,34 +1,41 @@
 """勤怠の取り込み: 顧問先の勤怠 CSV を読み、月別集計と要確認を作る。"""
+import os
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
-from roumu_jp.logic import csvin, kintai
-from roumu_jp.rules import describe, kintai_rules
+from roumu_jp.logic import csvin, employees, kintai
+from roumu_jp.rules import describe, kintai_rules, require_company
 
 DETAIL_HEADER = ["CSVの行", "社員", "日付", "曜日", "実労働", "所定内", "法定内残業", "時間外（1日8時間超）",
 				 "時間外（週の上限超）", "うち月60時間超", "法定休日労働", "深夜", "時間外かつ深夜", "休日かつ深夜", "要確認"]
 MONTHLY_HEADER = ["社員", "社員番号（台帳）", "期間の始まり", "期間の終わり", "出勤日数", "実労働", "所定内", "法定内残業",
-				  "法定時間外", "うち月60時間超", "法定休日労働", "深夜", "時間外かつ深夜", "休日かつ深夜", "要確認の数"]
+				  "法定時間外", "うち月60時間超", "法定休日労働", "深夜", "時間外かつ深夜", "休日かつ深夜", "要確認の数", "数えられなかった行"]
 
 
 class RoumuKintaiImport(Document):
 	@frappe.whitelist()
 	def tally(self):
 		frappe.only_for(("HR Manager", "HR User", "System Manager"))
+		require_company(self.company)
+		self.check_permission("write")
 		data = _read_attachment(self)
 		mapping = {k: v for k, v in {
 			"id": self.col_id, "person": self.col_person, "date": self.col_date,
 			"start": self.col_start, "end": self.col_end, "break": self.col_break,
 			"break_start": self.col_break_start, "break_end": self.col_break_end}.items() if v}
 		try:
-			shifts, errors, _ = csvin.to_shifts(data, mapping or None, self.year or None)
+			shifts, errors, meta = csvin.to_shifts(data, mapping or None, self.year or None)
 		except csvin.CsvError as e:
 			frappe.throw(str(e))
 		rules = kintai_rules(self.company)
-		results = kintai.calculate(shifts, rules)
-		monthly = kintai.monthly_summary(results, rules)
-		emp = _employee_map(self.company)
+		try:
+			results = kintai.calculate(shifts, rules)
+		except kintai.KintaiError as e:
+			frappe.throw(str(e))
+		monthly = kintai.monthly_summary(results, rules, unreadable=[(p, d) for _, p, d in meta["error_rows"]])
+		emp, ambiguous = _employee_map(self.company)
 
 		self.set("summary", [])
 		for m in monthly:
@@ -37,14 +44,18 @@ class RoumuKintaiImport(Document):
 				"days": m.days, "worked": kintai.fmt(m.worked), "inside": kintai.fmt(m.inside),
 				"overtime": kintai.fmt(m.overtime), "over60": kintai.fmt(m.over60), "holiday": kintai.fmt(m.holiday),
 				"night": kintai.fmt(m.night), "night_ot": kintai.fmt(m.night_ot), "night_holiday": kintai.fmt(m.night_holiday),
-				"notes": m.notes, "ot_minutes": m.overtime, "holiday_minutes": m.holiday,
+				"notes": m.notes, "incomplete": m.incomplete, "ot_minutes": m.overtime, "holiday_minutes": m.holiday,
 			})
 		self.set("findings", [])
 		for row, msg in errors:
 			self.append("findings", {"message": "読めない行: " + msg, "count": 1, "rows": str(row)})
 		for f in group_findings(results):
 			self.append("findings", f)
-		unknown = sorted({m.person for m in monthly if not emp.get(m.person)})
+		amb = sorted({m.person for m in monthly if m.person in ambiguous})
+		if amb:
+			self.append("findings", {"message": "%s: %s（社員の「勤怠の社員番号」を入れると結び付きます）" % (
+				employees.AMBIGUOUS_MESSAGE, "、".join(amb))})
+		unknown = sorted({m.person for m in monthly if not emp.get(m.person) and m.person not in ambiguous})
 		if unknown:
 			self.append("findings", {"message": "社員の台帳に無い人: %s（社員の「勤怠の社員番号」か名前を合わせると結び付きます）" % "、".join(unknown)})
 		self.rules_used = describe(self.company, rules)
@@ -53,7 +64,7 @@ class RoumuKintaiImport(Document):
 		self.detail_file = _save_csv(self, "日別明細", "detail_file", [DETAIL_HEADER] + [_detail_row(r) for r in results if not (r.skipped and not r.notes)])
 		self.monthly_file = _save_csv(self, "月別集計", "monthly_file", [MONTHLY_HEADER] + [[
 			s.person, s.employee or "", s.period_start, s.period_end, s.days, s.worked,
-			kintai.fmt(m.regular), s.inside, s.overtime, s.over60, s.holiday, s.night, s.night_ot, s.night_holiday, s.notes]
+			kintai.fmt(m.regular), s.inside, s.overtime, s.over60, s.holiday, s.night, s.night_ot, s.night_holiday, s.notes, s.incomplete]
 			for s, m in zip(self.summary, monthly)])
 		self.save()
 		return {"people": len({m.person for m in monthly}), "findings": len(self.findings), "errors": len(errors)}
@@ -87,13 +98,12 @@ def _detail_row(r):
 
 
 def _employee_map(company):
-	out = {}
-	for e in frappe.get_all("Employee", {"company": company}, ["name", "employee_name", "roumu_kintai_code"]):
-		if e.employee_name:
-			out[" ".join(e.employee_name.split())] = e.name
-		if e.roumu_kintai_code:
-			out[e.roumu_kintai_code.strip()] = e.name
-	return out
+	"""勤怠の名前・番号 → 社員。同じ名前・番号が複数の社員に当たるものは結び付けない（2つ目を返す）。
+
+	呼ぶ前に require_company で顧問先を見る権限を確かめている。結び付けは顧問先の全員から探す。
+	"""
+	rows = frappe.get_all("Employee", {"company": company}, ["name", "employee_name", "roumu_kintai_code"])
+	return employees.build_map([(e.name, e.employee_name, e.roumu_kintai_code) for e in rows])
 
 
 def _read_attachment(doc):
@@ -108,7 +118,12 @@ def _read_attachment(doc):
 	f = frappe.get_doc("File", name)
 	if not frappe.has_permission("File", "read", doc=f):
 		frappe.throw("この CSV を読む権限がありません。", frappe.PermissionError)
-	with open(f.get_full_path(), "rb") as fp:
+	path = f.get_full_path()
+	try:
+		csvin.check_size(os.path.getsize(path))
+	except csvin.CsvError as e:
+		frappe.throw(str(e))
+	with open(path, "rb") as fp:
 		return fp.read()
 
 

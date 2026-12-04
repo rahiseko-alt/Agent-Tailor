@@ -4,13 +4,16 @@ from collections import OrderedDict
 from . import RosterError
 from .csvio import cell, is_blank
 from .fuzzy import FuzzyIndex
-from .normalize import ID_CASE_NOTE, default_kind, normalize
+from .normalize import ID_CASE_NOTE, ID_SPACE_NOTE, default_kind, id_loose, normalize
 
 S_SAME = "両方にある"
 S_DIFF = "値が違う"
 S_MULTI = "同じ相手が複数（要確認）"
 S_BLANK = "突き合わせ不可（空欄）"
 DEFAULT_HINT = 0.8
+# 片方だけの行どうしの「似ている」の書き添えで比べる組の数の上限（A だけの行数 × B だけの行数）。
+# 総当たりに近く、100万組でおよそ8秒かかる。超えたら書き添えを省き、知らせる。match に --hint-max-pairs で変える（0 で上限なし）
+HINT_MAX_PAIRS = 1_000_000
 
 
 def only(label):
@@ -47,7 +50,8 @@ class _Side:
         return "" if i is None else cell(row, i)
 
 
-def reconcile(ta, tb, key_cols, types_a, pairs, compare, opt, label_a="A", label_b="B", hint=DEFAULT_HINT):
+def reconcile(ta, tb, key_cols, types_a, pairs, compare, opt, label_a="A", label_b="B", hint=DEFAULT_HINT,
+              hint_max_pairs=HINT_MAX_PAIRS):
     """突き合わせの結果（書き出す表）と、件数のまとめを返す。
 
     key_cols: 突き合わせに使う列（A の列名）
@@ -160,12 +164,16 @@ def reconcile(ta, tb, key_cols, types_a, pairs, compare, opt, label_a="A", label
         line(only(label_b), None, n, note)
         pending_hint.append((len(out) - 1, "b", n))
 
-    _add_case_hints(out, header.index("備考"), pending_hint, keys_a, keys_b, label_a, label_b, key_cols)
-    if hint:
+    ids = [(types_a.get(c) or default_kind(ta.header[ta.find_col(c)])) == "id" for c in key_cols]
+    _add_case_hints(out, header.index("備考"), pending_hint, keys_a, keys_b, label_a, label_b, key_cols, ids)
+    n_a = sum(1 for _, side, _ in pending_hint if side == "a")
+    hint_pairs = n_a * (len(pending_hint) - n_a)
+    hint_skipped = bool(hint and hint_max_pairs and hint_pairs > hint_max_pairs)
+    if hint and not hint_skipped:
         _add_hints(out, header.index("備考"), pending_hint, keys_a, keys_b, label_a, label_b, hint)
 
     summary = {"counts": counts, "compare": compare, "only_a_cols": only_a_cols, "only_b_cols": only_b_cols,
-               "key_cols": key_cols}
+               "key_cols": key_cols, "hint_skipped": hint_skipped, "hint_pairs": hint_pairs}
     return out, summary
 
 
@@ -188,19 +196,29 @@ def _add_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, thresho
         out[pos][note_col] = (cur + "／" if cur else "") + text + "。同じ相手の書き違いかもしれません"
 
 
-def _add_case_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, key_cols):
-    """片方だけの行のうち、もう片方に大文字小文字だけが違う相手があるものに書き添える（番号は区別して比べるため）。"""
+def _add_case_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, key_cols, ids):
+    """片方だけの行のうち、もう片方に大文字小文字だけ（番号の列では空白・ハイフンの有無だけも）が違う相手があるものに
+    書き添える（番号は書いてあるとおりに比べるため）。ids: 突き合わせる列ごとに、番号の列か。"""
+    def loose(k):
+        return tuple(id_loose(p) if q else p.casefold() for p, q in zip(k, ids))
+
     folded = {"a": {}, "b": {}}  # もう片方の、突き合わせられた行も含むすべての行
     for side, keys in (("a", keys_a), ("b", keys_b)):
         for n, k in keys.items():
             if k is not None:
-                folded[side].setdefault(tuple(p.casefold() for p in k), []).append(n)
+                folded[side].setdefault(loose(k), []).append(n)
     for pos, side, n in pending:
         k = (keys_a if side == "a" else keys_b)[n]
         other_side, other = ("b", label_b) if side == "a" else ("a", label_a)
-        hits = folded[other_side].get(tuple(p.casefold() for p in k))
+        other_keys = keys_b if side == "a" else keys_a
+        hits = folded[other_side].get(loose(k))
         if not hits:
             continue
-        text = "%sの%s行目と%sの%s" % (other, "、".join(str(h) for h in hits), "＋".join(key_cols), ID_CASE_NOTE)
+        by_note = OrderedDict()
+        for h in hits:
+            cased = all(x.casefold() == y.casefold() for x, y in zip(k, other_keys[h]))
+            by_note.setdefault(ID_CASE_NOTE if cased else ID_SPACE_NOTE, []).append(h)
+        text = "／".join("%sの%s行目と%sの%s" % (other, "、".join(str(h) for h in hs), "＋".join(key_cols), note)
+                        for note, hs in by_note.items())
         cur = out[pos][note_col]
         out[pos][note_col] = (cur + "／" if cur else "") + text

@@ -70,7 +70,8 @@ SUMMARY_COLUMNS_MONTH = ["月"]
 SUMMARY_COLUMNS_VENDOR = ["取引先名", "登録番号"]
 SUMMARY_VALUE_COLUMNS = [
     "件数", "10%対象（税抜）", "10%消費税", "8%対象（軽減・税抜）", "8%消費税（軽減）",
-    "対象外・非課税", "合計（税込）", "源泉徴収税額", "保留の件数", "保留の合計（税込）", "金額不足の件数",
+    "対象外・非課税", "合計（税込）", "源泉徴収税額", "うち要確認の件数", "うち要確認の合計（税込）",
+    "保留の件数", "保留の合計（税込）", "金額不足の件数",
 ]
 SUM_KEYS = ("net10", "tax10", "net8", "tax8", "non_taxable", "total", "withholding")
 
@@ -130,7 +131,7 @@ class Record:
 
     @property
     def hold_reasons(self) -> List[str]:
-        """確認済みの合計に入れずに保留にする理由（【誤り】・決まっていない重複の候補）。利用者が確かめたものは無し。"""
+        """金額の列に入れずに保留にする理由（【誤り】・決まっていない重複の候補）。利用者が確かめたものは無し。"""
         if self.confirmed:
             return []
         reasons = []
@@ -143,7 +144,7 @@ class Record:
     @property
     def tally_status(self) -> str:
         """集計に入れたか: 入れた・外した（利用者の指定）・金額不足（読めない・決められない金額がある）・
-        保留（【誤り】か、決まっていない重複の候補。利用者が確かめるまで確認済みの合計に入れない）。"""
+        保留（【誤り】か、決まっていない重複の候補。利用者が確かめるまで金額の列に入れない）。"""
         if self.excluded:
             return EXCLUDED
         if not self.complete:
@@ -1132,10 +1133,12 @@ class TallyRow:
     pending: int = 0                 # 金額不足（読めない・決められない金額がある）
     held: int = 0                    # 保留（【誤り】か、決まっていない重複の候補）
     held_total: Decimal = Decimal(0)  # 保留にした書類の合計（税込）
+    unsure: int = 0                  # 合計に入れたが【要確認】か【誤り】が残る書類（登録番号が無いなど。税務上の確かめが要る）
+    unsure_total: Decimal = Decimal(0)  # その書類の合計（税込）。合計（税込）の内数
     sums: Dict[str, Decimal] = field(default_factory=lambda: {k: Decimal(0) for k in SUM_KEYS})
 
     def add(self, record: Record) -> None:
-        """1件を数える。金額を足すのは、問題が無いか利用者が確かめた書類（「入れた」）だけ。"""
+        """1件を数える。金額を足すのは「入れた」書類だけ（【要確認】だけの書類を含む。その分は unsure に内数で数える）。"""
         self.count += 1
         status = record.tally_status
         if status == INCOMPLETE:
@@ -1151,6 +1154,11 @@ class TallyRow:
             value = record.nums.get(key)
             if isinstance(value, Decimal):
                 self.sums[key] += value
+        if record.result != RESULT_OK:
+            self.unsure += 1
+            total = record.nums.get("total")
+            if isinstance(total, Decimal):
+                self.unsure_total += total
 
 
 UNKNOWN_MONTH = "日付不明"
@@ -1160,7 +1168,9 @@ def tally(records: Sequence[Record], by: str) -> List[TallyRow]:
     """発行日の月ごと（by="month"）か取引先ごと（by="vendor"）に足し上げる。
 
     金額が読めない・決められない記録は件数にだけ数え、金額は足さない（「金額不足の件数」）。
-    【誤り】や決まっていない重複の候補は、確認済みの金額に足さず「保留」として件数と合計を別に数える。
+    【誤り】や決まっていない重複の候補は、金額の列に足さず「保留」として件数と合計を別に数える。
+    【要確認】だけの書類（登録番号が無いなど）は金額の列に足し、その件数と合計を「うち要確認」として内数で示す
+    （金額は書類のとおりでも、仕入税額控除の対象になるかは別に確かめが要るため）。
     """
     rows: "OrderedDict[str, TallyRow]" = OrderedDict()
     if by == "month":
@@ -1199,12 +1209,18 @@ _FORMULA_FIRST = "=+-@−‐‑‒–—―"
 
 
 def _safe_cell(text: str) -> str:
-    """表計算ソフトで式として動かないように、式の始まりに見える文字の頭に ' を付ける。
+    """表計算ソフトで式として動かないように、式の始まりに見える文字の頭に ' を付ける（OWASP の推奨）。
 
+    対象: 先頭がタブ・改行（CR・LF）のセルと、最初の空白でない文字が = + - @ のセル。
     全角の ＝ ＋ － ＠（日本語の Excel では式になる）も、全角半角をそろえてから見る。
-    先頭のタブ・改行も同じに扱う。
+    議事録メーカー（minutes-maker）の宿題一覧と同じ決まり。
     """
-    if text and (text[0] in "\t\r\n" or nfkc(text[0])[:1] in _FORMULA_FIRST):
+    if not text:
+        return text
+    if text[0] in "\t\r\n":
+        return "'" + text
+    first = text.lstrip()[:1]
+    if first and nfkc(first)[:1] in _FORMULA_FIRST:
         return "'" + text
     return text
 
@@ -1256,7 +1272,8 @@ def summary_rows(rows: Sequence[TallyRow], by: str, for_sheets: bool = False) ->
             label = _sheet_text(label)
         head = [label] if by == "month" else [label, row.registration]
         out.append(head + [str(row.count)] + [str(int(row.sums[k])) for k in SUM_KEYS]
-                   + [str(row.held), str(int(row.held_total)), str(row.pending)])
+                   + [str(row.unsure), str(int(row.unsure_total)),
+                      str(row.held), str(int(row.held_total)), str(row.pending)])
     return header, out
 
 
@@ -1266,12 +1283,38 @@ def write_csv(path: Union[str, Path], header: Sequence[str], rows: Sequence[Sequ
 
     同じフォルダの一時ファイルに書き終えてから置き換えるので、途中で止まっても書きかけのファイルは残らない。
     """
-    def write(f) -> None:
-        writer = csv.writer(f, lineterminator="\r\n")
-        writer.writerow(header)
-        writer.writerows(rows)
+    write_csv_all([(path, header, rows, bom)])
 
-    write_atomic(path, write, encoding="utf-8-sig" if bom else "utf-8")
+
+def write_csv_all(jobs) -> None:
+    """いくつもの CSV を、全部書けたときだけまとめて置き換える。
+
+    jobs は (path, header, rows, bom) の並び。rows は行の並びか、行の並びを返す関数。
+    まず全部を同じフォルダの一時ファイルに書き、1つでも失敗したら一時ファイルを消して止める
+    （前からあったファイルはそのまま）。全部書けてから、1つずつ置き換える。
+    """
+    temps: List[Tuple[str, Path]] = []
+    try:
+        for path, header, rows, bom in jobs:
+            path = Path(path)
+            fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+            temps.append((tmp, path))
+            with os.fdopen(fd, "w", encoding="utf-8-sig" if bom else "utf-8", newline="") as f:
+                writer = csv.writer(f, lineterminator="\r\n")
+                writer.writerow(header)
+                writer.writerows(rows() if callable(rows) else rows)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, 0o666 & ~_current_umask())
+    except BaseException:
+        for tmp, _ in temps:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise
+    for tmp, path in temps:
+        os.replace(tmp, str(path))
 
 
 def _current_umask() -> int:

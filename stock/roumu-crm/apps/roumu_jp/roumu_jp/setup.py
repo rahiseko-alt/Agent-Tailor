@@ -79,4 +79,6 @@ def after_migrate():
 	create_custom_fields(custom_fields(), update=True)
 	_leave_type()
 	_perm_level_one()
+	from roumu_jp.site_setup import assign_holiday_lists
+	assign_holiday_lists()
 	frappe.clear_cache()

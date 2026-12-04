@@ -335,11 +335,20 @@ def _seconds(text: object) -> Optional[int]:
     return int(a) * 3600 + int(b) * 60 + int(c) if c is not None else int(a) * 60 + int(b)
 
 
-def source_problem(source: str, utterances: list) -> Optional[str]:
+# 終わりの時刻が無い最後の発言を、始まりから何分までとみなすか
+LAST_UTTERANCE_MINUTES = 10
+
+
+def source_problem(source: str, utterances: list, meeting_end: Optional[int] = None,
+                   tail_minutes: int = LAST_UTTERANCE_MINUTES) -> Optional[str]:
     """出典（「00:12:30 山田 太郎」のような時刻と話者）が文字起こしにあるか。問題なければ None、あれば要確認の文。
 
     時刻があれば、その時刻を含む発言を探し、話者も書かれていればその発言の話者と合うかを見る。
-    時刻が無ければ、話者が文字起こしにいるかだけを見る。中身が正しいかまでは確かめない。
+    時刻が無ければ、話者が文字起こしにいるかだけを見る。
+    確かめるのは時刻と話者があることだけで、その発言が決定や宿題の裏付けになっているか（中身）は確かめない。
+
+    終わりの時刻が無い最後の発言は、会議の終わり（meeting_end: 文字起こしの始まりからの秒数）が分かればそこまで、
+    分からなければ始まりから tail_minutes 分までとみなす。それより後の時刻は要確認にする。
     """
     source = (source or "").strip()
     if not source:
@@ -360,20 +369,47 @@ def source_problem(source: str, utterances: list) -> Optional[str]:
             return None
         return missing
     starts = sorted(b for b in (_seconds(u.get("time")) for u in utterances) if b is not None)
+    too_late = None
     for u, sp in speaker_of:
         begin = _seconds(u.get("time"))
         if begin is None:
             continue
         finish = _seconds(u.get("end"))
         if finish is None:
-            # 終わりの時刻が無ければ、次の発言の始まりまで（最後の発言なら、始まり以後すべて）
+            # 終わりの時刻が無ければ、次の発言の始まりまで。最後の発言なら、会議の終わりか始まりから tail_minutes 分まで
             later = [b for b in starts if b > begin]
-            finish = later[0] if later else None
+            if later:
+                finish = later[0]
+            elif meeting_end is not None and meeting_end >= begin:
+                finish = meeting_end
+                if at > finish and speaker_ok(sp, u):
+                    too_late = (f"出典「{source}」の時刻が会議の終わり（始まりから{meeting_end // 60}分）より後で、"
+                                "どの発言か確かめられません")
+            else:
+                finish = begin + tail_minutes * 60
+                if at > finish and speaker_ok(sp, u):
+                    too_late = (f"出典「{source}」の時刻が最後の発言の始まりから{tail_minutes}分より後で、"
+                                "どの発言か確かめられません")
         elif finish < begin:
             finish = begin
-        if begin <= at and (finish is None or at <= finish) and speaker_ok(sp, u):
+        if begin <= at <= finish and speaker_ok(sp, u):
             return None
-    return missing
+    return too_late or missing
+
+
+_CLOCK_RANGE = re.compile(r"(\d{1,2})[:：](\d{2})\s*(?:〜|～|~|-|－|ー|―|から)\s*(\d{1,2})[:：](\d{2})")
+
+
+def meeting_length_seconds(data: object) -> Optional[int]:
+    """議事録の JSON の時刻（例: 「10:00〜10:30」）から会議の長さ（秒）を出す。分からなければ None。"""
+    if not isinstance(data, dict):
+        return None
+    m = _CLOCK_RANGE.search(str(get_field(data, "time") or ""))
+    if not m:
+        return None
+    h1, m1, h2, m2 = (int(x) for x in m.groups())
+    length = (h2 * 60 + m2) - (h1 * 60 + m1)
+    return length * 60 if length > 0 else None
 
 
 def _same_or_surname(a: str, b: str) -> bool:
@@ -394,11 +430,11 @@ def _same_or_surname(a: str, b: str) -> bool:
     return False
 
 
-def check_sources(rows: list, utterances: list) -> int:
+def check_sources(rows: list, utterances: list, meeting_end: Optional[int] = None) -> int:
     """宿題の出典を文字起こしと突き合わせ、問題があればその宿題の確認することに足す。足した件数を返す。"""
     added = 0
     for r in rows:
-        problem = source_problem(r["source"], utterances)
+        problem = source_problem(r["source"], utterances, meeting_end)
         if problem:
             r["checks"].append(problem)
             added += 1
@@ -441,7 +477,7 @@ def main(argv: Optional[list] = None) -> int:
         utterances = load_utterances(args.transcript)
         participants = names_from(get_field(data, "participants")) if isinstance(data, dict) else []
         check_owners(rows, *speakers_and_body(utterances), participants)
-        check_sources(rows, utterances)
+        check_sources(rows, utterances, meeting_length_seconds(data))
     write_csv(args.output, rows, overwrite=args.overwrite)
     unsure = sum(1 for r in rows if r["checks"])
     where = "画面" if args.output == "-" else args.output

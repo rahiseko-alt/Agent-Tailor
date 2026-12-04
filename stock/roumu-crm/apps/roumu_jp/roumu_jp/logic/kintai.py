@@ -74,6 +74,7 @@ class Result:
     over60: int = 0
     notes: list = field(default_factory=list)
     skipped: bool = False
+    incomplete: bool = False  # 打刻漏れや読めない時刻で、この日の勤務を数えられなかった
 
     @property
     def overtime(self):
@@ -156,9 +157,28 @@ def _break_check(worked, brk):
     return None
 
 
+# 1回に計算する勤務の長さの合計の上限（分）。分ごとに区分を付けるため、これを超えると画面のボタンからの
+# 集計がサーバーの待ち時間（約120秒）とメモリを超えるおそれがある。1万行×10時間ほど
+MAX_TOTAL_MINUTES = 6_000_000
+
+
+def total_minutes(shifts):
+    """勤務の長さ（出勤から退勤まで）の合計。打刻漏れの行は数えない。退勤が出勤より前なら日をまたいだとみなす（勤務の計算と同じ）。"""
+    total = 0
+    for s in shifts:
+        if s.start is not None and s.end is not None:
+            d = s.end - s.start
+            total += d + DAY if d < 0 else d
+    return total
+
+
 def calculate(shifts, rules=None):
     """勤務の並びを計算し、行ごとの Result の並びを返す（入力と同じ順）。"""
     rules = rules or Rules()
+    total = total_minutes(shifts)
+    if total > MAX_TOTAL_MINUTES:
+        raise KintaiError("勤務の時間の合計が多すぎます（%d 時間）。1回に集計できるのは %d 時間までです。月ごと・人ごとに分けてください。"
+                          % (total // 60, MAX_TOTAL_MINUTES // 60))
     results = []
     labeled = []  # (Result, [(minute, label)])
     seen = {}
@@ -170,7 +190,7 @@ def calculate(shifts, rules=None):
             continue
         if s.start is None or s.end is None:
             res.notes.append("打刻漏れ（出勤か退勤が空）。集計に入れていません")
-            res.skipped = True
+            res.skipped = res.incomplete = True
             continue
         key = (s.person, s.work_date, s.start, s.end)
         if key in seen:
@@ -182,7 +202,7 @@ def calculate(shifts, rules=None):
             mins = _worked_minutes(s, res)
         except KintaiError as e:
             res.notes.append("%s。集計に入れていません" % e)
-            res.skipped = True
+            res.skipped = res.incomplete = True
             continue
         res.worked = len(mins)
         brk = (s.break_end - s.break_start) % DAY if s.break_start is not None and s.break_end is not None else s.break_minutes
@@ -197,13 +217,16 @@ def calculate(shifts, rules=None):
 
     for person, items in by_person.items():
         items.sort(key=lambda x: (x[2][0] if x[2] else 0))
-        # 重なりの確認
-        last_end = None
-        for res, s, mins in items:
-            if mins and last_end is not None and mins[0] < last_end:
-                res.notes.append("同じ人の別の勤務と時間が重なっています")
-            if mins:
-                last_end = max(last_end or 0, mins[-1] + 1)
+        # 重なりの確認: 同じ人の勤務が重なったら、重なった分は先の勤務で数え、後の勤務からは抜く（二重に数えない）
+        done = set()
+        for k, (res, s, mins) in enumerate(items):
+            both = [m for m in mins if m in done]
+            if both:
+                mins = [m for m in mins if m not in done]
+                items[k] = (res, s, mins)
+                res.worked = len(mins)
+                res.notes.append("同じ人の別の勤務と時間が重なっています（重なった%s分は1回だけ数えた）" % len(both))
+            done.update(mins)
         labels = {}
         # 1日の区分（始業日ごと）
         daily = {}
@@ -301,9 +324,15 @@ class Monthly:
     night_ot: int = 0
     night_holiday: int = 0
     notes: int = 0
+    incomplete: int = 0  # 数えられなかった行（打刻漏れ・読めない行）の数。0 でなければこの月の合計は足りない
 
 
-def monthly_summary(results, rules=None):
+def monthly_summary(results, rules=None, unreadable=()):
+    """人・期間ごとの合計。
+
+    unreadable: CSV の読めない行の [(社員か None, 日付か None)]。社員がわからない行はすべての人に、
+    日付がわからない行はその人のすべての期間に、欠けとして数える（どこが欠けたか決められないため）。
+    """
     rules = rules or Rules()
     out = {}
     days = {}
@@ -324,6 +353,16 @@ def monthly_summary(results, rules=None):
             m.night_ot += r.night_ot
             m.night_holiday += r.night_holiday
         m.notes += len(r.notes)
+        if r.incomplete:
+            m.incomplete += 1
+    for person, d in unreadable:
+        if person is not None and d is not None:
+            p = period_of(d, rules)
+            out.setdefault((person, p), Monthly(person, p)).incomplete += 1
+            continue
+        for (pp, _), m in out.items():
+            if person is None or pp == person:
+                m.incomplete += 1
     for k, m in out.items():
         m.days = len(days.get(k, ()))
     return sorted(out.values(), key=lambda m: (m.period, m.person))
