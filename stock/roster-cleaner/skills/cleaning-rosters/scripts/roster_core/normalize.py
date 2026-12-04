@@ -449,7 +449,9 @@ def norm_id(s, opt):
     st = _Steps(s).apply(width, L_WIDTH)
     st.apply(lambda v: re.sub(r"(?<=[0-9A-Za-z])%s(?=[0-9A-Za-z])" % _DASH_CLASS, "-", v), L_DASH)
     st.apply(lambda v: tidy_spaces(v, "half"), L_SPACE)
-    return Result(st.value, nows(st.value).casefold(), st.changes)
+    # 番号は ABC123 と abc123 を別のものとして比べる（幅と空白の違いだけを無視する）。
+    # 大文字小文字だけが違う組は、重複探し・突き合わせで「要確認」として知らせる（id_case_hint）
+    return Result(st.value, nows(st.value), st.changes)
 
 
 def norm_text(s, opt):
@@ -459,6 +461,14 @@ def norm_text(s, opt):
 
 def norm_keep(s, opt):
     return Result(s, loose_key(s))
+
+
+ID_CASE_NOTE = "大文字小文字だけが違う（同じ番号か別の番号か、要確認）"
+
+
+def default_kind(header):
+    """種類が指定されていない列の比べ方。見出しが番号らしければ番号として（大文字小文字を区別して）比べる。"""
+    return "id" if guess_type(header or "") == "id" else "text"
 
 
 _FUNCS = {

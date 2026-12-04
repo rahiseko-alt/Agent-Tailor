@@ -4,7 +4,7 @@ from collections import OrderedDict
 from . import RosterError
 from .csvio import cell, is_blank
 from .fuzzy import FuzzyIndex
-from .normalize import normalize
+from .normalize import ID_CASE_NOTE, default_kind, normalize
 
 S_SAME = "両方にある"
 S_DIFF = "値が違う"
@@ -34,10 +34,13 @@ class _Side:
                 self.types[self.idx[name]] = kind
         self.rows = OrderedDict((n, r) for n, r in table.data() if not is_blank(r))
 
-    def key(self, row, name, opt):
+    def result(self, row, name, opt):
         i = self.idx[name]
-        kind = self.types.get(i, "text")
-        return normalize(kind, cell(row, i), opt, self.table.header[i]).key
+        kind = self.types.get(i) or default_kind(self.table.header[i])
+        return normalize(kind, cell(row, i), opt, self.table.header[i])
+
+    def key(self, row, name, opt):
+        return self.result(row, name, opt).key
 
     def value(self, row, name):
         i = self.idx.get(name)
@@ -114,6 +117,16 @@ def reconcile(ta, tb, key_cols, types_a, pairs, compare, opt, label_a="A", label
             vals += [va, vb]
         if status == S_SAME and diffs:
             status = S_DIFF
+        if ra is not None and rb is not None:
+            cased = []
+            for c in key_cols + compare:
+                if types_a.get(c) == "email" and c not in diffs:
+                    va, vb = a.result(ra, c, opt).value, b.result(rb, c, opt).value
+                    if va != vb and va.lower() == vb.lower():
+                        cased.append(c)
+            if cased:
+                extra = "メールの大文字小文字だけが違う（%s）" % "、".join(cased)
+                note = (note + "／" if note else "") + extra
         src = (a, ra) if ra is not None else (b, rb)
         kv = [src[0].value(src[1], c) for c in key_cols] if src[1] is not None else ["" for _ in key_cols]
         fmt = lambda x: "、".join(str(i) for i in x) if isinstance(x, list) else ("" if x is None else str(x))
@@ -147,6 +160,7 @@ def reconcile(ta, tb, key_cols, types_a, pairs, compare, opt, label_a="A", label
         line(only(label_b), None, n, note)
         pending_hint.append((len(out) - 1, "b", n))
 
+    _add_case_hints(out, header.index("備考"), pending_hint, keys_a, keys_b, label_a, label_b, key_cols)
     if hint:
         _add_hints(out, header.index("備考"), pending_hint, keys_a, keys_b, label_a, label_b, hint)
 
@@ -172,3 +186,20 @@ def _add_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, thresho
         text = "、".join("%sの%d行目と似ています（%d%%）" % (other, tag, int(r * 100)) for _, tag, r in found[:3])
         cur = out[pos][note_col]
         out[pos][note_col] = (cur + "／" if cur else "") + text + "。同じ相手の書き違いかもしれません"
+
+
+def _add_case_hints(out, note_col, pending, keys_a, keys_b, label_a, label_b, key_cols):
+    """片方だけの行のうち、もう片方に大文字小文字だけが違う相手があるものに書き添える（番号は区別して比べるため）。"""
+    folded = {"a": {}, "b": {}}
+    for pos, side, n in pending:
+        k = (keys_a if side == "a" else keys_b)[n]
+        folded[side].setdefault(tuple(p.casefold() for p in k), []).append(n)
+    for pos, side, n in pending:
+        k = (keys_a if side == "a" else keys_b)[n]
+        other_side, other = ("b", label_b) if side == "a" else ("a", label_a)
+        hits = folded[other_side].get(tuple(p.casefold() for p in k))
+        if not hits:
+            continue
+        text = "%sの%s行目と%sの%s" % (other, "、".join(str(h) for h in hits), "＋".join(key_cols), ID_CASE_NOTE)
+        cur = out[pos][note_col]
+        out[pos][note_col] = (cur + "／" if cur else "") + text
