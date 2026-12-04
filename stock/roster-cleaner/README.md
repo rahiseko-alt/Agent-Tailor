@@ -74,3 +74,9 @@ Claude は最初に「どの列が何か（氏名・電話など）」を確か�
 ## License
 
 MIT（[LICENSE](LICENSE)）。同梱の libphonenumber 由来のデータは Apache-2.0 です。
+
+## 中身（作る人向け）
+
+- `操作フロー.md`: 利用者の操作の順番
+- `evidence/`: 実画面の証拠画像
+- `check.sh`: テストを1回で流す（`sh check.sh`）
