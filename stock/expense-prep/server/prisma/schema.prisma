@@ -1,0 +1,22 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Expense {
+  id            String   @id @default(cuid())
+  date          DateTime
+  description   String
+  payee         String   @default("")
+  amount        Int
+  category      String
+  matchedRule   String?
+  paymentMethod String
+  hasReceipt    Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}

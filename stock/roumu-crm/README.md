@@ -170,4 +170,4 @@ sh integration-test.sh
 
 ## ライセンス
 
-GPL-3.0（`LICENSE`）。土台の Frappe HR・ERPNext・Frappe も GPL-3.0 系です。
+GPL-3.0（`LICENSE`）。土台の Frappe HR・ERPNext は GPL-3.0、枠組みの Frappe Framework は MIT です。顧客の事務所の中で使うだけなら義務はありませんが、改変したものを他者に配るときは、改変部分のソースを渡す義務が生じます（要確認）。根拠: https://github.com/frappe/hrms/blob/develop/license.txt ・ https://github.com/frappe/frappe/blob/develop/LICENSE

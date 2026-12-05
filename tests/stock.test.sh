@@ -7,6 +7,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 checker="$root/plugins/agent-tailor/skills/make-sellable-agent/scripts/check-extra.sh"
 fail=0
 found=0
+cache="$root/.cache/stock-pass"
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1"; fail=1; }
 for d in "$root"/stock/*/; do
@@ -35,10 +36,21 @@ for d in "$root"/stock/*/; do
     ok "$name: 入れてはいけないものは無い"
   fi
   if [ -s "$d/check.sh" ]; then
-    if (cd "$d" && PYTHONDONTWRITEBYTECODE=1 sh check.sh >/dev/null 2>&1); then ok "$name: その製品のテスト"
-    else ng "$name: その製品のテスト（cd stock/$name && sh check.sh）"; fi
+    # 前回合格したときと中身が同じ製品は、テストを流し直さない（全部で10分を超えるため）。
+    # 全部を流し直すときは STOCK_NO_CACHE=1。
+    sum=$(cd "$d" && find . -type f -not -path '*/node_modules/*' -not -path '*/dist/*' -not -path '*/__pycache__/*' \
+      -not -path './server/data/*' | LC_ALL=C sort | xargs -d '\n' sha256sum | sha256sum | cut -c1-64)
+    stamp="$cache/$name"
+    if [ "${STOCK_NO_CACHE:-0}" != 1 ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$sum" ]; then
+      ok "$name: その製品のテスト（前回の合格から変わっていない）"
+    elif (cd "$d" && PYTHONDONTWRITEBYTECODE=1 sh check.sh >/dev/null 2>&1); then
+      ok "$name: その製品のテスト"; mkdir -p "$cache"; echo "$sum" > "$stamp"
+    else
+      rm -f "$stamp"; ng "$name: その製品のテスト（cd stock/$name && sh check.sh）"
+    fi
   fi
-  find "$d" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
+  # テストが作った一時物（依存・ビルドの成果物）を片づける。残すと次の検査で「入れてはいけないもの」に当たる
+  find "$d" \( -name __pycache__ -o -name node_modules -o -name dist \) -prune -exec rm -rf {} + 2>/dev/null
   [ -f "$d/.claude-plugin/plugin.json" ] || continue
   sh "$checker" "$d" >/dev/null 2>&1 && ok "$name: 追加の検査" || ng "$name: 追加の検査（sh $checker stock/$name）"
   if command -v claude >/dev/null 2>&1; then

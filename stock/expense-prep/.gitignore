@@ -1,0 +1,8 @@
+node_modules/
+dist/
+# 実行時データ（Git管理外）
+server/data/store.json
+server/data/store.json.bak
+server/data/store.corrupt-*.json
+server/data/.token
+server/data/uploads/

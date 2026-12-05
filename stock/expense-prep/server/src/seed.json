@@ -1,0 +1,54 @@
+[
+  {
+    "amount": 12800,
+    "category": "旅費交通費",
+    "createdAt": "2026-12-04T03:42:44.084Z",
+    "date": "2026-12-01",
+    "description": "新幹線で出張",
+    "hasReceipt": true,
+    "id": "seed-travel",
+    "matchedRule": "旅費交通費: 交通・出張・宿泊の語句",
+    "payee": "JR東海",
+    "paymentMethod": "cash",
+    "updatedAt": "2026-12-04T03:42:44.084Z"
+  },
+  {
+    "amount": 9800,
+    "category": "通信費",
+    "createdAt": "2026-12-04T03:42:44.084Z",
+    "date": "2026-11-24",
+    "description": "携帯電話の料金",
+    "hasReceipt": true,
+    "id": "seed-phone",
+    "matchedRule": "通信費: 携帯・回線・電話の語句",
+    "payee": "携帯会社",
+    "paymentMethod": "bank",
+    "updatedAt": "2026-12-04T03:42:44.084Z"
+  },
+  {
+    "amount": 4500,
+    "category": "未分類",
+    "createdAt": "2026-12-04T03:42:44.084Z",
+    "date": "2026-11-29",
+    "description": "XYZサービス利用料",
+    "hasReceipt": true,
+    "id": "seed-unclassified",
+    "matchedRule": null,
+    "payee": "XYZサービス",
+    "paymentMethod": "bank",
+    "updatedAt": "2026-12-04T03:42:44.084Z"
+  },
+  {
+    "amount": 2400,
+    "category": "会議費",
+    "createdAt": "2026-12-04T03:42:44.084Z",
+    "date": "2026-12-02",
+    "description": "カフェで打ち合わせ",
+    "hasReceipt": false,
+    "id": "seed-no-receipt",
+    "matchedRule": "会議費: 会議・打ち合わせ・会食の語句",
+    "payee": "カフェ",
+    "paymentMethod": "cash",
+    "updatedAt": "2026-12-04T03:42:44.084Z"
+  }
+]

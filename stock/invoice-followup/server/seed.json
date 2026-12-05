@@ -1,0 +1,87 @@
+{
+  "invoices": [
+    {
+      "issuerName": "サンプル個人事業主",
+      "issuerRegistrationNumber": "T1234567890123",
+      "bankAccount": "サンプル銀行 本店 普通 1234567",
+      "sendHistory": [],
+      "createdAt": "2026-12-04T03:52:25.666Z",
+      "updatedAt": "2026-12-04T03:52:25.666Z",
+      "id": "b5f54f4a-4257-4a33-9f25-0a84df3ef5da",
+      "clientName": "株式会社あおぞら商店",
+      "clientContact": "keiri@example.com",
+      "issueDate": "2026-12-01",
+      "dueDate": "2026-12-15",
+      "sentAt": "2026-12-01",
+      "lines": [
+        {
+          "description": "Webサイト更新作業",
+          "quantity": 1,
+          "unitPrice": 80000,
+          "taxRate": 10
+        },
+        {
+          "description": "軽食（軽減税率）",
+          "quantity": 10,
+          "unitPrice": 800,
+          "taxRate": 8
+        }
+      ],
+      "payments": []
+    },
+    {
+      "issuerName": "サンプル個人事業主",
+      "issuerRegistrationNumber": "T1234567890123",
+      "bankAccount": "サンプル銀行 本店 普通 1234567",
+      "sendHistory": [],
+      "createdAt": "2026-12-04T03:52:25.666Z",
+      "updatedAt": "2026-12-04T03:52:25.666Z",
+      "id": "f9d4f927-aa3d-4a2d-a6e8-314650d02017",
+      "clientName": "合同会社みなとデザイン室",
+      "clientContact": "info@example.com",
+      "issueDate": "2026-11-10",
+      "dueDate": "2026-11-24",
+      "sentAt": "2026-11-10",
+      "lines": [
+        {
+          "description": "業務改善コンサルティング",
+          "quantity": 2,
+          "unitPrice": 50000,
+          "taxRate": 10
+        }
+      ],
+      "payments": []
+    },
+    {
+      "issuerName": "サンプル個人事業主",
+      "issuerRegistrationNumber": "T1234567890123",
+      "bankAccount": "サンプル銀行 本店 普通 1234567",
+      "sendHistory": [],
+      "createdAt": "2026-12-04T03:52:25.666Z",
+      "updatedAt": "2026-12-04T03:52:25.666Z",
+      "id": "dfac850c-55f6-494e-9e14-43647a34aacb",
+      "clientName": "さくら学習塾",
+      "clientContact": "sakura@example.com",
+      "issueDate": "2026-11-14",
+      "dueDate": "2026-11-29",
+      "sentAt": "2026-11-14",
+      "lines": [
+        {
+          "description": "教材作成",
+          "quantity": 1,
+          "unitPrice": 30000,
+          "taxRate": 10
+        }
+      ],
+      "payments": [
+        {
+          "id": "8f2a6245-f326-4deb-ac59-890115349b7e",
+          "amount": 33000,
+          "paidAt": "2026-11-30",
+          "note": "全額入金"
+        }
+      ]
+    }
+  ],
+  "settings": null
+}

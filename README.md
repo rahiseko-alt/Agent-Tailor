@@ -53,6 +53,21 @@ GO / NG を返すときだけです。3社の道具を使うには、先に一�
 | `stock/invoice-tally/` | 請求書・領収書を読み取り、登録番号と税額を確かめて、月別・取引先別に集計する |
 | `stock/roster-cleaner/` | 名簿や一覧表の表記ゆれを整え、重複を見つけ、2つの表を突き合わせる |
 | `stock/roumu-crm/` | 社労士が顧問先の会社・社員・手続きの期限・相談・勤怠の集計・36協定・有給をまとめて管理する（Frappe HR の上に作った画面つきの仕組み。`sh setup.sh` で起動） |
+| `stock/quote-maker/` | 見積を作り、送付・承諾・辞退を記録し、承諾分を請求用 CSV に出す |
+| `stock/invoice-followup/` | 請求を作り、出し忘れと入金遅れを見張り、催促の文面を作って確認してからメールで送る |
+| `stock/payment-matching/` | 銀行の入金明細 CSV と売掛一覧 CSV を突き合わせ、名義の表記ゆれを吸収して消し込む |
+| `stock/pdf-ledger/` | 銀行明細・請求書の PDF から明細行を取り出し、勘定科目の候補を付けて表にする |
+| `stock/expense-prep/` | 手入力・銀行明細・領収書の写真から経費を登録し、仕訳の下書きを作る |
+| `stock/tax-prep-checker/` | 確定申告の準備で足りない書類・項目を一覧で確かめる |
+| `stock/contract-checker/` | 発注書・契約メモの条件の抜けや自分の標準との違いを受注前に見つけ、確認の文を下書きする |
+| `stock/document-filer/` | 受け取った書類ファイルの名前を規則どおりに付け直し、フォルダに分けて台帳に記録する |
+| `stock/ec-inventory/` | 複数の EC モールの在庫と価格を1か所で管理する |
+| `stock/schedule-coordinator/` | 空き枠の提示・仮押さえ・確定と、案内文・前日の念押し文の作成をまとめる |
+| `stock/bulk-personal-send/` | 宛先ごとに違うファイルを送る作業の準備（誰に何を送るかの対応表と文面の下書き）をまとめる |
+| `stock/format-converter/` | 取引先ごとに違う Excel・CSV を、保存した変換ルールで取り込み先の形式の CSV にする |
+| `stock/content-planner/` | SNS・ブログの下書きを型から作り、投稿の予定を管理する |
+
+`quote-maker` から下の13個は MUSE が作り、MUSE-garage から取り込んだものです（画面つき。各フォルダの `README.md` の1行で起動）。
 
 入れ方の例: `/plugin marketplace add rahiseko-alt/Agent-Tailor` のあと `/plugin install minutes-maker@rahiseko-tailor`
 

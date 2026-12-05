@@ -1,0 +1,1 @@
+{"dependencies":{"zod":"^3.23.8"},"devDependencies":{"typescript":"^5.4.5"},"exports":{".":{"default":"./dist/index.js","types":"./dist/index.d.ts"}},"main":"dist/index.js","name":"@content-planner/shared","private":true,"scripts":{"build":"tsc -p tsconfig.json"},"type":"module","types":"dist/index.d.ts","version":"1.0.0"}
