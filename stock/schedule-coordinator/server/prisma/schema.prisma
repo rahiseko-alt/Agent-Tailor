@@ -1,0 +1,51 @@
+// 本番用DB定義（PostgreSQL）。ローカル完成品の保存先は server/data/store.json で、
+// この定義は顧客ごとに本番化するときの土台として同梱している。
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Slot {
+  id        String   @id
+  date      String
+  startTime String
+  endTime   String
+  title     String
+  note      String   @default("")
+  createdAt DateTime
+  updatedAt DateTime
+
+  bookings Booking[]
+}
+
+model Booking {
+  id              String   @id
+  slotId          String?
+  date            String
+  startTime       String
+  endTime         String
+  title           String
+  counterpartName String
+  contact         String   @default("")
+  note            String   @default("")
+  status          String   @default("tentative")
+  createdAt       DateTime
+  updatedAt       DateTime
+
+  slot Slot? @relation(fields: [slotId], references: [id])
+}
+
+model Settings {
+  id                 String   @id @default("default")
+  businessName       String
+  ownerName          String
+  defaultSlotMinutes Int
+  businessStartTime  String
+  businessEndTime    String
+  signature          String
+  updatedAt          DateTime
+}

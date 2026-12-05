@@ -1,0 +1,59 @@
+{
+  "rules": [
+    {
+      "id": "rule-invoice",
+      "name": "請求書",
+      "keywords": [
+        "請求書"
+      ],
+      "docType": "請求書",
+      "folderPattern": "{年月}/{種別}"
+    },
+    {
+      "id": "rule-receipt",
+      "name": "領収書",
+      "keywords": [
+        "領収書"
+      ],
+      "docType": "領収書",
+      "folderPattern": "{年月}/{種別}"
+    },
+    {
+      "id": "rule-quote",
+      "name": "見積書",
+      "keywords": [
+        "見積書"
+      ],
+      "docType": "見積書",
+      "folderPattern": "{年月}/{種別}"
+    },
+    {
+      "id": "rule-contract",
+      "name": "契約書",
+      "keywords": [
+        "契約書"
+      ],
+      "docType": "契約書",
+      "folderPattern": "{種別}"
+    },
+    {
+      "id": "rule-delivery",
+      "name": "納品書",
+      "keywords": [
+        "納品書"
+      ],
+      "docType": "納品書",
+      "folderPattern": "{年月}/{種別}"
+    },
+    {
+      "id": "rule-withholding",
+      "name": "源泉徴収票",
+      "keywords": [
+        "源泉徴収票"
+      ],
+      "docType": "源泉徴収票",
+      "folderPattern": "{年}/{種別}"
+    }
+  ],
+  "ledger": []
+}

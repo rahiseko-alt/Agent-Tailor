@@ -1,0 +1,32 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Quote {
+  id            String    @id
+  clientName    String
+  clientContact String?
+  title         String
+  issueDate     DateTime
+  validUntil    DateTime?
+  sentAt        DateTime?
+  status        String
+  lines         Json
+  note          String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model BusinessProfile {
+  id                 String @id
+  businessName       String
+  registrationNumber String?
+  bankAccount        String?
+  defaultValidDays   Int
+  termsNote          String?
+}

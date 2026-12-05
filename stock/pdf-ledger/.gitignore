@@ -1,0 +1,9 @@
+node_modules/
+dist/
+server/data/store.json
+server/data/store.json.bak
+server/data/store.corrupt-*.json
+server/data/store.json.tmp-*
+server/data/.token
+server/data/uploads/
+samples/fonts/

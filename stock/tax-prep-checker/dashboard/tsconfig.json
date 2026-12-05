@@ -1,0 +1,1 @@
+{"compilerOptions":{"jsx":"react-jsx","module":"ESNext","moduleResolution":"Bundler","noEmit":true,"outDir":"dist","rootDir":"src"},"extends":"../tsconfig.base.json","include":["src"]}

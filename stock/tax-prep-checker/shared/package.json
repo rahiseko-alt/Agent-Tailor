@@ -1,0 +1,1 @@
+{"dependencies":{"zod":"^3.23.8"},"devDependencies":{"vitest":"^1.6.0"},"exports":{".":{"import":"./dist/index.js","types":"./dist/index.d.ts"}},"name":"@tax-prep-checker/shared","private":true,"scripts":{"build":"tsc -p tsconfig.json","test":"vitest run"},"type":"module","version":"1.0.0"}

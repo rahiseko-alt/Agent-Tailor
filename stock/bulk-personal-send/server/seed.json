@@ -1,0 +1,82 @@
+{
+  "recipients": [
+    {
+      "id": "2e7d3a3c-d294-44de-8116-4bf38fe0f59b",
+      "name": "青木 さくら",
+      "destination": "aoki@example.com",
+      "fileName": "報酬表_青木さくら.pdf",
+      "fields": {
+        "対象月": "2026年11月分",
+        "金額": "52,000円"
+      },
+      "confirmed": false
+    },
+    {
+      "id": "c2db0d5b-ccf8-4ee9-be29-c088b7d9ee1b",
+      "name": "井上 健太",
+      "destination": "inoue@example.com",
+      "fileName": "報酬表_井上健太.pdf",
+      "fields": {
+        "対象月": "2026年11月分",
+        "金額": "48,500円"
+      },
+      "confirmed": false
+    },
+    {
+      "id": "648b5db0-5862-4931-b2d8-c5614949548f",
+      "name": "高橋 美咲",
+      "destination": "takahashi@example.com",
+      "fileName": "報酬表_高橋美咲.pdf",
+      "fields": {
+        "対象月": "2026年11月分",
+        "金額": ""
+      },
+      "confirmed": false
+    },
+    {
+      "id": "9e5c6865-eee0-48ec-83a6-769e9088412e",
+      "name": "中村 翔",
+      "destination": "",
+      "fileName": "報酬表_中村翔.pdf",
+      "fields": {
+        "対象月": "2026年11月分",
+        "金額": "36,000円"
+      },
+      "confirmed": false
+    },
+    {
+      "id": "edba032a-f559-4302-8170-01eacd3a383b",
+      "name": "小林 葵",
+      "destination": "kobayashi@example.com",
+      "fileName": "報酬表_小林葵_旧.pdf",
+      "fields": {
+        "対象月": "2026年11月分",
+        "金額": "41,200円"
+      },
+      "confirmed": false
+    },
+    {
+      "id": "7b7307e3-7182-4886-8021-fed7cec63d12",
+      "name": "伊藤 蓮",
+      "destination": "ito@example.com",
+      "fileName": "報酬表_青木さくら.pdf",
+      "fields": {
+        "対象月": "2026年11月分",
+        "金額": "39,800円"
+      },
+      "confirmed": false
+    }
+  ],
+  "files": [
+    "報酬表_青木さくら.pdf",
+    "報酬表_井上健太.pdf",
+    "報酬表_高橋美咲.pdf",
+    "報酬表_中村翔.pdf",
+    "報酬表_小林葵.pdf",
+    "報酬表_伊藤蓮.pdf"
+  ],
+  "template": {
+    "subject": "{{対象月}}の報酬表をお送りします",
+    "body": "{{名前}} 様\n\nお世話になっております。サンプル商事の経理担当です。\n{{対象月}}の報酬表（{{ファイル名}}）をお送りします。\n金額は {{金額}} です。\n\nご確認のほど、よろしくお願いいたします。"
+  }
+}
