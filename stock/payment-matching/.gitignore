@@ -5,3 +5,4 @@ server/data/store.json.bak
 server/data/store.corrupt-*.json
 server/data/store.json.tmp-*
 server/data/.token
+server/data/store.backup-*.json

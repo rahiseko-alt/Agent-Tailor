@@ -1,8 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { request, type IncomingMessage } from 'node:http';
 import type { Server } from 'node:http';
+import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sanitizeCsvValue } from './csv.js';
 
+// 本物の server/data を汚さないよう、一時フォルダを使う。見本（seed.json）はデータの1つ上に置く決まり。
+const testRoot = mkdtempSync(join(tmpdir(), 'payment-matching-security-'));
+const seed = join(dirname(fileURLToPath(import.meta.url)), '../../seed.json');
+mkdirSync(join(testRoot, 'data'));
+copyFileSync(seed, join(testRoot, 'seed.json'));
+copyFileSync(seed, join(testRoot, 'data', 'store.json'));
+process.env.PAYMENT_MATCHING_DATA_DIR = join(testRoot, 'data');
 process.env.APP_TOKEN = 'test-token-for-security-tests';
 
 const { app } = await import('../index.js');
