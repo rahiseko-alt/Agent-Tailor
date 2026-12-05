@@ -2,7 +2,13 @@
 
 セッションをまたいで作業を再開するための記録。**新しいものを一番上に足す。**
 
-- 1件の区切りは行頭の `## 2026-12-05 保険代理店の営業台帳が確認役に合格し、納品の中身をそろえた
+- 1件の区切りは行頭の `## `。書式は `.claude/rules/handover.md` に従う。
+- 保存の上限は `.claude/hooks/handover-trim.sh` が持つ。残した分は AGENTS.md の公式の読み込み（@）で毎回すべて読まれる。
+- 追記したら `sh .claude/hooks/handover-trim.sh` を実行して件数を整える。
+
+---
+
+## 2026-12-05 保険代理店の営業台帳が確認役に合格し、納品の中身をそろえた
 
 **決めたこと**
 
@@ -19,11 +25,7 @@
 
 - 本物の LINE・Cloudflare・Google・Claude API では未確認（顧客の鍵が要る）
 
-## `。書式は `.claude/rules/handover.md` に従う。
-- 保存の上限は `.claude/hooks/handover-trim.sh` が持つ。残した分は AGENTS.md の公式の読み込み（@）で毎回すべて読まれる。
-- 追記したら `sh .claude/hooks/handover-trim.sh` を実行して件数を整える。
-
----
+##
 
 ## 2026-12-05 部品探しを必須の関所にし、作り方を「組み立て」にした
 
