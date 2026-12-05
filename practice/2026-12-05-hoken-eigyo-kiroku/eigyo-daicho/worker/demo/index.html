@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>営業台帳 見本の確認画面</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #eef1f4; color: #222; }
+  .wrap { display: flex; gap: 16px; padding: 16px; align-items: flex-start; }
+  .phone { width: 360px; flex: none; background: #8cabd8; border-radius: 18px; overflow: hidden; box-shadow: 0 2px 8px #0003; }
+  .bar { background: #273246; color: #fff; padding: 10px 14px; font-weight: 600; }
+  .bar select { margin-left: 8px; }
+  .log { height: 560px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 82%; padding: 8px 11px; border-radius: 14px; white-space: pre-wrap; font-size: 14px; line-height: 1.45; }
+  .me { align-self: flex-end; background: #06c755; color: #fff; }
+  .bot { align-self: flex-start; background: #fff; }
+  .who { font-size: 11px; color: #f4f7fb; align-self: flex-end; }
+  form { display: flex; background: #fff; padding: 8px; gap: 6px; }
+  textarea { flex: 1; height: 44px; font-size: 14px; }
+  button { background: #06c755; color: #fff; border: 0; border-radius: 8px; padding: 0 14px; font-weight: 600; }
+  .sheet { flex: 1; background: #fff; border-radius: 8px; padding: 12px; overflow-x: auto; box-shadow: 0 2px 8px #0002; }
+  table { border-collapse: collapse; font-size: 13px; width: 100%; }
+  th, td { border: 1px solid #ccd; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #e8f0e8; }
+  .st-未 { color: #0a6; font-weight: 600; } .st-要確認 { color: #c60; font-weight: 600; } .st-済 { color: #888; } .st-取消 { color: #c00; text-decoration: line-through; }
+  .note { font-size: 12px; color: #555; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="phone">
+    <div class="bar">営業台帳（会社の公式アカウント）
+      <select id="user" aria-label="送る人">
+        <option value="U-aoki">青木</option>
+        <option value="U-inoue">井上</option>
+        <option value="U-taishoku">退職者</option>
+        <option value="U-unknown">未登録の人</option>
+      </select>
+    </div>
+    <div class="log" id="log"></div>
+    <form id="f"><textarea id="t" placeholder="報告を書いて送る"></textarea><button id="send">送信</button></form>
+  </div>
+  <div class="sheet">
+    <strong>台帳（シート「記録」）</strong>
+    <p class="note">見本の確認画面です。本番では社長の Google スプレッドシートに同じ列で記録されます。</p>
+    <table><thead><tr><th>記録ID</th><th>担当</th><th>顧客</th><th>やったこと</th><th>次にやること</th><th>次の日付</th><th>状態</th></tr></thead><tbody id="rows"></tbody></table>
+  </div>
+</div>
+<script>
+  const log = document.getElementById('log');
+  const user = document.getElementById('user');
+  function bubble(cls, text, who) {
+    if (who) { const w = document.createElement('div'); w.className = 'who'; w.textContent = who; log.appendChild(w); }
+    const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight;
+  }
+  async function refresh() {
+    const rows = await (await fetch('/ledger')).json();
+    const tb = document.getElementById('rows'); tb.textContent = '';
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      for (const k of ['id', 'member', 'customer', 'did', 'next', 'nextDate', 'status']) {
+        const td = document.createElement('td'); td.textContent = r[k]; if (k === 'status') td.className = 'st-' + r[k]; tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+  }
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = document.getElementById('t'); const text = t.value.trim(); if (!text) return;
+    bubble('me', text, user.options[user.selectedIndex].text); t.value = '';
+    const btn = document.getElementById('send'); btn.disabled = true; btn.textContent = '…';
+    try {
+      const r = await (await fetch('/send', { method: 'POST', body: JSON.stringify({ userId: user.value, text }) })).json();
+      bubble('bot', r.reply || '（返事なし）');
+    } finally { btn.disabled = false; btn.textContent = '送信'; refresh(); }
+  });
+  refresh();
+</script>
+</body>
+</html>

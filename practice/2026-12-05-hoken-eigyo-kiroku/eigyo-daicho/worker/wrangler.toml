@@ -1,0 +1,5 @@
+name = "eigyo-daicho"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+# 秘密は wrangler secret put で入れる。ここには書かない。

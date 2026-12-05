@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>営業台帳を試す</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 事務所で配る手順書のように落ち着いて、迷わせない
+   IDEA: 左にスマホの LINE、右に社長のスプレッドシート。送ると台帳に行が増える
+   PICTURE: 動く LINE の画面そのもの
+   COLOUR and TYPE: 白地、LINE の緑 #06c755 を送信だけに、表は墨 #1d2430 と罫線。Noto Sans JP
+   LAYOUT: 2列（600px 未満は縦に積む）。上に短い説明と試す文のボタン */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f8,#10151b);--card:light-dark(#fff,#18202a);--ink:light-dark(#1d2430,#e8edf2);--mute:light-dark(#5b6675,#9aa6b4);--line:light-dark(#dfe4ea,#2a3440);--green:#06c755;--chat:light-dark(#8cabd9,#24364f);--warn:light-dark(#b35c00,#ffb057)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 'Noto Sans JP',system-ui,sans-serif;overflow-x:clip}
+header{padding:24px max(4vw,16px) 8px;max-width:1240px;margin:auto}
+h1{font-size:32px;line-height:1.1;margin:0 0 8px;text-wrap:balance}
+p{margin:4px 0;max-width:70ch}.note{color:var(--mute);font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:20px;padding:12px max(4vw,16px) 40px;max-width:1240px;margin:auto;align-items:start}
+.phone{background:var(--card);border-radius:22px;overflow:hidden;box-shadow:0 10px 30px #0002;display:flex;flex-direction:column;height:min(78vh,720px)}
+.top{background:#273246;color:#fff;padding:12px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.top b{flex:1;font-size:15px}
+select,textarea,button{font:inherit;font-size:16px}
+select{min-height:44px;border-radius:8px;border:0;padding:0 8px}
+.log{flex:1;overflow-y:auto;background:var(--chat);padding:12px;display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--green);color:#fff;border-radius:16px 16px 4px 16px;padding:8px 12px;max-width:85%;white-space:pre-wrap}
+.who{align-self:flex-end;font-size:13px;color:#fff;opacity:.85;margin-bottom:-6px}
+.bot{align-self:flex-start;background:var(--card);border-radius:16px 16px 16px 4px;padding:8px 12px;max-width:90%;white-space:pre-wrap}
+.wait{opacity:.6}
+form{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}
+textarea{flex:1;min-height:52px;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--card);color:var(--ink);resize:vertical}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;cursor:pointer}
+button:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #2b7fff;outline-offset:2px}
+#send{background:var(--green);color:#fff;border:0;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:10px;border-top:1px solid var(--line)}
+.chips button{font-size:14px;min-height:40px}
+.sheet{background:var(--card);border-radius:14px;padding:16px;box-shadow:0 4px 16px #0001}
+.sheet h2{font-size:20px;margin:0 0 4px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:light-dark(#eef3ee,#1f2a22);white-space:nowrap}
+td.d{white-space:nowrap}
+.s-未{color:#0a8a3a;font-weight:700}.s-要確認{color:var(--warn);font-weight:700}.s-済,.s-取消{color:var(--mute)}.s-取消{text-decoration:line-through}
+.empty{color:var(--mute);padding:16px 0}
+#off{display:none;background:light-dark(#fff4e5,#3a2a12);border-radius:10px;padding:10px 12px;margin-top:8px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}.phone{height:70vh}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute)}.stack td:empty{display:none}}
+</style></head><body>
+<header>
+<h1>営業台帳を試す</h1>
+<p>左が営業のスマホの LINE、右が社長のスプレッドシートです。営業は1日の終わりに、その日のやり取りを見直して1通にまとめて送ります。AI が顧客ごとに分けて台帳に足します。</p>
+<p class="note">本番と同じ中身（読み分けの指示・健康の情報の止め方・取り消し）で動きます。ここでの記録はこの画面の中だけで、ページを開き直すと消えます。名前と内容は見本です。</p>
+<p id="off">この画面では AI に聞く機能が使えません。claude.ai でこのページを開いてください。</p>
+</header>
+<main>
+<section class="phone" aria-label="LINE の画面">
+<div class="top"><b>営業台帳（会社の公式アカウント）</b>
+<label>送る人 <select id="user"><option value="U-aoki">青木（営業）</option><option value="U-inoue">井上（営業）</option><option value="U-taishoku">退職者</option></select></label></div>
+<div class="log" id="log" aria-live="polite"><div class="bot">営業台帳です。1日の終わりに、その日の LINE のやり取りを見直して、顧客ごとの結果と次にやることを1通にまとめて送ってください。下のボタンを押すと見本の文が入ります。</div></div>
+<div class="chips" id="chips"></div>
+<form id="f"><textarea id="t" placeholder="報告を書いて送る" aria-label="送る文"></textarea><button id="send" type="submit">送信</button></form>
+</section>
+<section class="sheet" aria-label="台帳">
+<h2>台帳（シート「記録」）</h2>
+<p class="note">本番では社長の Google スプレッドシートに、同じ列で残ります。</p>
+<div class="scroll"><table class="stack"><thead><tr><th>記録日時</th><th>担当</th><th>顧客</th><th>やったこと</th><th>次にやること</th><th>次の日付</th><th>状態</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="empty" id="empty">まだ記録はありません。</p>
+</section>
+</main>
+<script>
