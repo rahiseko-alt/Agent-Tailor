@@ -56,6 +56,15 @@
             "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/banned-words.py\""
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/parts-gate.py\""
+          }
+        ]
       }
     ]
   }
