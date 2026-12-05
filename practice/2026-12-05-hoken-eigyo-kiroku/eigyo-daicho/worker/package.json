@@ -1,0 +1,30 @@
+{
+  "name": "eigyo-daicho-worker",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p .",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "demo": "tsx demo/server.ts",
+    "check:ai": "tsx demo/check-ai.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@line/bot-sdk": "^11.5.0",
+    "google-spreadsheet": "^5.3.0",
+    "hono": "^4.13.23",
+    "jose": "^6.2.19"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  },
+  "private": true,
+  "type": "module"
+}
