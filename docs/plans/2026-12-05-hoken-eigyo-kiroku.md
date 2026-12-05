@@ -14,10 +14,10 @@
 ## 形
 
 ```
-営業の個人 LINE → LINE公式アカウント（無料）→ 受け口（Cloudflare Workers）
+営業の個人 LINE → LINE公式アカウント（無料）→ 受け口（Cloudflare Workers。LINE 公式の Hono の見本が土台）
    ① LINE の署名を確かめる ② 登録した営業か確かめる
    ③ Claude API（Haiku）で「顧客・やったこと・次にやること・日付」に分ける
-   ④ 台帳（社長の Google スプレッドシート。Apps Script が書く）に足す
+   ④ 台帳（社長の Google スプレッドシート）に google-spreadsheet（MIT）で足す。入場券は jose（MIT）で作る
    ⑤ LINE へ返事（Reply なので無料の通数に数えない）
 社長 → Claude アプリ（有料プラン）＋ Google Drive の接続口 → 台帳を読んでまとめる（プラグイン）
 ```
@@ -42,19 +42,23 @@
 
 ## 使う部品
 
-| 機能 | 部品 | ライセンス | 採否 |
-| --- | --- | --- | --- |
-| LINE の受け取り・署名・返事 | @line/bot-sdk | Apache-2.0 | 採用 |
-| 文を分ける | @anthropic-ai/sdk（Haiku 5.5） | MIT | 採用 |
-| 台帳へ書く | IdeaLogger の appendRow の書き方 | MIT | 書き方を参考（2017年で古く、署名も無いため丸ごとは使わない） |
-| 受け口の置き場所 | Cloudflare Workers | 無料枠 | 採用（署名を確かめられる） |
-| 台帳 | Google スプレッドシート＋Apps Script | 無料 | 採用 |
-| 社長のまとめ | Claude アプリ＋Google Drive の接続口 | 有料プラン（既存） | 採用 |
+部品探しの記録は作業フォルダの `parts.md`（丸ごとの既存品9件・機能ごとの部品14件。顧客の資料と一緒に置くので公開しない）。
+丸ごと採用できる既存品は無かった（既製サービスは予算超えか LINE からの乗り換え、OSS の完成品はライセンス無しか用途違い）。
+
+| 機能 | 部品 | ライセンス |
+| --- | --- | --- |
+| 受け口の土台 | LINE 公式の Cloudflare＋Hono の見本、Hono | LINE 公式・MIT |
+| 署名・返事 | @line/bot-sdk | Apache-2.0 |
+| 文を分ける・日付・健康の判定 | @anthropic-ai/sdk（Haiku 5.5 の構造化出力） | MIT |
+| 台帳の読み書き | google-spreadsheet＋jose | MIT |
+| 社長のまとめ | Claude アプリ＋Google Drive の公式の接続口 | 公式 |
+
+自作はつなぎと、この顧客の決まり（約630行、内訳は parts.md）。
 
 ## 作る順
 
 1. 受け口（`worker/`）: 解釈・日付の確かめ・健康の情報の検査・名前の正規化・応答文を純粋な関数で作り、テストで守る
-2. 台帳の書き手（`apps-script/`）: 秘密の合言葉つきの読み書き
+2. 台帳のつなぎ（`worker/src/ledger-sheets.ts`）: google-spreadsheet で読み書き。サービスアカウントの入場券は jose で作る
 3. 社長のプラグイン（`plugin/`）: 台帳を読んで週のまとめ・止まっている顧客・振り返り（取消と要確認の割合、読み違いの例）を出す
 4. 見本で通しの確認: 本物の LINE・Claude・Google の代わりに見本の相手を立て、送る→記録→引くを画面（LINE 風の確認画面）で確かめて証拠を撮る
 5. 確認役（agent-checker）に見せて直す
@@ -62,4 +66,4 @@
 ## 苦手・要確認
 
 - 本物の LINE・Cloudflare・Google・Claude API ではまだ動かしていない（顧客の鍵が要る）
-- Apps Script の受け口の URL を知る人は書き込める。合言葉で守るが、URL と合言葉は漏らさない
+- Google のサービスアカウントの鍵を持つ人は台帳を読み書きできる。鍵は Cloudflare の秘密の置き場所にだけ置く
