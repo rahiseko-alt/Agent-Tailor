@@ -3,3 +3,6 @@ tailor/
 
 # Python が自動で作る一時ファイル
 __pycache__/
+
+# 検査の合格の記録（tests/stock.test.sh）
+.cache/
