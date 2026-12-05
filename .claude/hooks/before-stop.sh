@@ -18,6 +18,9 @@ fi
 if echo "$changed" | grep -q '^plugins/agent-tailor/'; then
   sh tests/tailor-check.test.sh >/dev/null 2>&1 || fail="$fail tests/tailor-check.test.sh"
 fi
+if echo "$changed" | grep -Eq '^(plugins/agent-tailor/skills/make-sellable-agent/scripts/check-parts\.sh|\.claude/hooks/parts-gate\.py)$'; then
+  sh tests/parts-gate.test.sh >/dev/null 2>&1 || fail="$fail tests/parts-gate.test.sh"
+fi
 if echo "$changed" | grep -Eq '^(stock|templates)/'; then
   sh tests/stock.test.sh >/dev/null 2>&1 || fail="$fail tests/stock.test.sh"
 fi

@@ -1,6 +1,20 @@
-# 段階2 作る
+# 段階3 組み立てる
 
-目的: spec.md から、顧客に渡せるプラグインを作る。利用者には質問しない。
+目的: 段階2で選んだ部品（parts.md）をつないで、顧客に渡せる形にする。利用者には質問しない。
+
+**コードを書くのではなく、組み立てる**（利用者の決まり、2026-12-05）。土台は parts.md で「採用」にした既存品・部品で、
+自分で書くのは部品どうしのつなぎと、parts.md の「自作する部分」に理由つきで載せたものだけ。
+組み立てる途中で、載っていない部分を自作したくなったら、書く前に段階2に戻って探し、parts.md に足してから書く。
+
+## 関所（始める前に必ず）
+
+```
+sh /home/user/Agent-Tailor/.claude/skills/make-sellable-agent/scripts/check-parts.sh tailor/<顧客名>-<仕事名>
+```
+
+合格するまで組み立てを始めない。作業フォルダのファイルを書こうとすると、自動で動く仕組みがこの関所を確かめ、不合格なら止める。
+
+形がプラグインでないとき（LINE の受け口・画面つきの仕組みなど）も、関所と「組み立てる」の決まりは同じ。下の手順のうちプラグインの部分は、社長などが Claude から使う部分を作るときに使う。
 
 ## 手順
 
@@ -10,11 +24,7 @@
    plugin-dev が入っていない（クラウド上の会話など）ときは、止まらずに公式の置き場所から同じ手順書を読む:
    `https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/plugins/plugin-dev/skills/<plugin-structure|skill-development|mcp-integration>/SKILL.md`
    （利用者のパソコンでは `/plugin install plugin-dev@claude-plugins-official` で入れておくと速い）
-2. 既存の部品を探す（作る前に必ず行う）: spec.md の仕事を「探す・調べる・作る・送る・記録する」などの機能に分け、機能ごとに次の順で探す。
-   1. 公式のプラグイン・接続口（https://github.com/anthropics/claude-plugins-official 、https://github.com/anthropics/skills 、使うサービスの公式 MCP）
-   2. MIT ライセンスの OSS とプラグイン（GitHub は `gh api -X GET search/repositories -f q='<機能の言葉>'`、npm、PyPI）
-   ライセンスは LICENSE ファイルか置き場所の表示（license.spdx_id）で確かめる。最終更新日・鍵や有料契約の要否も見る。
-   spec.md に「## 使う部品」を足し、機能ごとに「名前／URL／ライセンス／どうつなぐか（接続口・コマンド・部品）／採否と理由」を書く。どれも合わない機能だけを自作し、理由を1行で書く。
+2. parts.md の「組み立て図」のとおりに、採用した部品を入れてつなぐ。部品の使い方は、その部品の公式の説明（README・API の説明）に合わせる。手で書き写さず、パッケージとして入れる（npm・PyPI・公式の接続口）。
 3. `tailor/<…>/<プラグイン名>/` に次を作る:
    - `.claude-plugin/plugin.json`: `name`・`displayName`・`version`（`0.1.0`）・`description`・`author`・`license`（`MIT`）・`privacyPolicyUrl`（spec.md の「プライバシーポリシーの URL」）・`repository`
    - `.mcp.json`: **必ず** Google Drive の公式の接続を入れる（Anthropic 公式プラグインと同じ書き方）。ほかの道具も `https://` URL だけを書く。鍵は書かない。
@@ -31,4 +41,4 @@
    - `LICENSE`: MIT の全文
    - `assets/icon.svg`: 簡単な図形の SVG
 4. `claude plugin validate <プラグインのフォルダ>` を流し、エラーが無くなるまで直す。
-5. progress.md に段階2の完了を書く。
+5. progress.md に段階3の完了を書く。自作した行数が parts.md の見積もりより大きくずれたら、その理由も書く。

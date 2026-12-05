@@ -10,7 +10,7 @@ description: Builds a Claude plugin (agent) tailored to one customer's job, from
 ## 作業フォルダと進捗記録
 
 作るエージェントごとに、利用者の作業場所に `tailor/<顧客名>-<仕事名>/` を作る（英小文字・数字・ハイフン）。
-中身は `spec.md`（仕様メモ）、`progress.md`（進捗記録）、`<プラグイン名>/`（作ったプラグイン）。
+中身は `spec.md`（仕様メモ）、`parts.md`（部品探しの記録）、`progress.md`（進捗記録）、`<プラグイン名>/`（作ったもの）。
 
 顧客の資料が入るので、**作業フォルダを公開の置き場所に入れない**。作業場所が git の置き場所なら、
 `.gitignore` に `tailor/` があるか確かめ、無ければ足す。
@@ -27,22 +27,27 @@ description: Builds a Claude plugin (agent) tailored to one customer's job, from
 ## 進め方（この順で、1つずつ）
 
 ```
-- [ ] 段階1 聞き取り          → references/1-interview.md を読んで進める
-- [ ] 段階2 作る              → references/2-build.md を読んで進める
-- [ ] 段階3 磨く              → references/3-improve.md を読んで進める
-- [ ] 段階4 合格確認と納品形  → references/4-check-and-package.md を読んで進める
+- [ ] 段階1 聞き取りと要件定義      → references/1-interview.md を読んで進める
+- [ ] 段階2 部品探しと計画（往復）  → references/2-parts-and-plan.md を読んで進める（必須。省かない）
+- [ ] 段階3 組み立てる              → references/3-assemble.md を読んで進める
+- [ ] 段階4 磨く（レビューとデバッグ） → references/4-improve.md を読んで進める
+- [ ] 段階5 合格確認と納品形（完成）  → references/5-check-and-package.md を読んで進める
 ```
 
-納品した後は、**段階5 使いながら磨く**（references/5-improve-in-use.md）。利用者が作ったエージェントについて
+**段階2がこのエージェントの肝**。コードを書くのではなく、既存の部品を組み立てる。段階3は、段階2の関所
+（`sh ${CLAUDE_SKILL_DIR}/scripts/check-parts.sh <作業フォルダ>`）に合格するまで始めない。
+作業フォルダのファイルを書こうとすると自動で動く仕組みがこの関所を確かめ、不合格なら止める。
+
+納品した後は、**段階6 使いながら磨く**（references/6-improve-in-use.md）。利用者が作ったエージェントについて
 「ここが違う」と言ったとき（A: 指摘を直せる粒度まで明確にして記録）と、「改善して」と頼んだとき（B: 直して測り直す）に行う。
 
 利用者の言葉があいまいなときは、どの段階でも、自分が直せる・作れる粒度（どの仕事の、どの出力が、どうなってほしいか）まで
 明確にしてから進める。推奨の答えを添えて1回2問までで聞く。
 
 各段階の終わりに、利用者へ「何ができたか／次に何をするか」を2行で伝え、そのまま次の段階へ進む。
-利用枠を使う操作（段階3の評価）の前だけは、一言知らせてから進める。
+利用枠を使う操作（段階4の評価）の前だけは、一言知らせてから進める。
 
-段階4で使う追加の検査は次のスクリプト（公式の検査が見ない項目と、Drive の接続を見る）:
+段階5で使う追加の検査は次のスクリプト（公式の検査が見ない項目と、Drive の接続を見る）:
 
 ```
 sh ${CLAUDE_SKILL_DIR}/scripts/check-extra.sh <プラグインのフォルダ>
@@ -51,7 +56,7 @@ sh ${CLAUDE_SKILL_DIR}/scripts/check-extra.sh <プラグインのフォルダ>
 ## 守ること
 
 - 土台は Anthropic 公式のもの（plugin-dev の手順書、`claude plugin eval`、`claude plugin validate`、`claude plugin tag`）を使う。同じことを自作しない。
-- **作る前に、使える既存の部品を必ず探してフル装備にする**（利用者の決まり）。公式のプラグインと接続口（Anthropic・各サービスの公式）を最初に探し、次に MIT ライセンスの OSS（GitHub・npm・PyPI）とプラグインを探す。ライセンスは LICENSE ファイルか置き場所の表示で確かめ、確かめられないものは使わない。Apache-2.0・BSD は印を付けて使ってよい。GPL・AGPL は同梱せず、外から呼ぶだけにする。見つけた部品と採否の理由は spec.md の「使う部品」に書く。何も無い部分だけを自作し、その理由も書く。
+- **作る前に、使える既存の部品を必ず探してフル装備にする**（利用者の決まり。手順と記録の型は段階2）。公式のプラグインと接続口（Anthropic・各サービスの公式）を最初に探し、次に MIT ライセンスの OSS（GitHub・npm・PyPI）とプラグインを探す。ライセンスは LICENSE ファイルか置き場所の表示で確かめ、確かめられないものは使わない。Apache-2.0・BSD は印を付けて使ってよい。GPL・AGPL は同梱せず、外から呼ぶだけにする。見つけた部品と採否の理由は parts.md に書く。何も無い部分だけを自作し、その理由も書く。
 - パスワード・鍵・トークンはどのファイルにも書かない。必要なら plugin.json の `userConfig` に `sensitive: true` で聞く形にする。
 - 名前に `claude`・`anthropic`・`official`・`plugin`・`test` を単独で使わない。顧客や仕事に固有の名前にする。
 - 最上位に `bin/` を作らない（claude.ai と Cowork で入らなくなる）。

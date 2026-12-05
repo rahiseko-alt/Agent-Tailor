@@ -1,0 +1,10 @@
+{
+  "name": "eigyo-daicho-matome",
+  "displayName": "営業台帳のまとめ",
+  "version": "0.1.0",
+  "description": "LINE で集めた営業台帳（Google スプレッドシート）を読み、週の動き・期限切れ・止まっている顧客・顧客の経緯をまとめ、読み違いの割合を測って直し方を出す。",
+  "author": { "name": "Agent Tailor" },
+  "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/rahiseko-alt/hoken-eigyo-daicho/blob/main/PRIVACY.md",
+  "repository": "https://github.com/rahiseko-alt/hoken-eigyo-daicho"
+}
